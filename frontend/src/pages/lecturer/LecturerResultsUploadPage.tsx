@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { getMyAllocations } from "../../api/courses";
 import { downloadScoreSheetTemplate, uploadResultsExcel } from "../../api/results";
@@ -109,12 +109,7 @@ export default function LecturerResultsUploadPage() {
 
   return (
     <div className="container py-4" style={{ maxWidth: 820 }}>
-      <nav aria-label="breadcrumb" className="mb-3">
-        <ol className="breadcrumb">
-          <li className="breadcrumb-item"><Link to="/lecturer/dashboard">Dashboard</Link></li>
-          <li className="breadcrumb-item active">Upload Results</li>
-        </ol>
-      </nav>
+       <h4 className="fw-bold mb-1 text-white">Upload Results</h4>
 
       {error && <div className="alert alert-danger py-2">{error}</div>}
 

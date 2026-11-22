@@ -57,7 +57,7 @@ class LecturerRegistrationForm(forms.Form):
     confirm_password = forms.CharField(widget=forms.PasswordInput, label='Confirm Password')
     staff_id = forms.CharField(max_length=20)
     specialization = forms.CharField(max_length=100, required=False)
-    is_supervisor = forms.BooleanField(required=False, label='Available as PhD supervisor')
+    is_supervisor = forms.BooleanField(required=False, label='Available as postgraduate supervisor')
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)

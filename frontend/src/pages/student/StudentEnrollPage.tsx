@@ -12,20 +12,36 @@ export default function StudentEnrollPage() {
   const [success, setSuccess] = useState("");
   const [enrollingId, setEnrollingId] = useState<number | null>(null);
 
+  const fetchAllocations = useCallback(async () => {
+    const { data } = await getAvailableAllocations();
+    return data;
+  }, []);
+
   const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
     try {
-      const { data } = await getAvailableAllocations();
+      const data = await fetchAllocations();
       setAllocations(data);
     } catch {
       setError("Failed to load available courses.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchAllocations]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    fetchAllocations()
+      .then((data) => {
+        if (active) setAllocations(data);
+      })
+      .catch(() => {
+        if (active) setError("Failed to load available courses.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [fetchAllocations]);
 
   const handleEnroll = async (allocationId: number) => {
     setEnrollingId(allocationId);
@@ -49,10 +65,10 @@ export default function StudentEnrollPage() {
     <div className="container py-4">
       <div className="d-flex justify-content-between align-items-center mb-3">
         <div>
-          <h4 className="fw-bold mb-0">Enroll in Courses</h4>
-          <p className="text-muted small mb-0">Available course allocations for the current session</p>
+          <h4 className="fw-bold mb-0 text-white">Enroll in Courses</h4>
+          <p className="text-white small mb-0">Available course allocations for the current session</p>
         </div>
-        <Link to="/student/courses" className="btn btn-outline-secondary btn-sm">My Courses →</Link>
+        <Link to="/student/courses" className="btn btn-outline-secondary btn-sm text-white">My Courses →</Link>
       </div>
       <Alert type="danger" message={error} />
       <Alert type="success" message={success} />

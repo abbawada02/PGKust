@@ -97,7 +97,7 @@ export default function LecturerRegisterPage() {
                         checked={form.is_supervisor}
                         onChange={(e) => setForm((f) => ({ ...f, is_supervisor: e.target.checked }))}
                       />
-                      <label className="form-check-label" htmlFor="is_supervisor">Available as Supervisor</label>
+                      <label className="form-check-label" htmlFor="is_supervisor">Available as postgraduate supervisor</label>
                     </div>
                   </div>
                   <div className="col-md-6">

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { adminPendingEnrollments, adminApproveEnrollment } from "../../api/courses";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
@@ -11,20 +11,20 @@ export default function AdminEnrollmentsPage() {
   const [success, setSuccess] = useState("");
   const [actingId, setActingId] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const { data } = await adminPendingEnrollments();
-      setEnrollments(data);
-    } catch {
-      setError("Failed to load pending enrollments.");
-    } finally {
-      setLoading(false);
-    }
+  useEffect(() => {
+    let active = true;
+    adminPendingEnrollments()
+      .then(({ data }) => {
+        if (active) setEnrollments(data);
+      })
+      .catch(() => {
+        if (active) setError("Failed to load pending enrollments.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, []);
-
-  useEffect(() => { void load(); }, [load]);
 
   const handleAction = async (pk: number, action: "approve" | "reject") => {
     setActingId(pk);
@@ -45,8 +45,8 @@ export default function AdminEnrollmentsPage() {
 
   return (
     <div className="container py-4">
-      <h4 className="fw-bold mb-1">Pending Enrollments</h4>
-      <p className="text-muted">Review and approve student course enrollment requests</p>
+      <h4 className="fw-bold mb-1 text-white">Pending Enrollments</h4>
+      <p className="text-white">Review and approve student course enrollment requests</p>
       <Alert type="danger" message={error} />
       <Alert type="success" message={success} />
 

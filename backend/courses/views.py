@@ -1,9 +1,11 @@
+import csv
+import io
 import os
 import logging
 from django.conf import settings
 from django.db import DatabaseError, IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
-from django.http import FileResponse
+from django.http import FileResponse, HttpResponse
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
@@ -107,6 +109,27 @@ class StudentEnrollmentListView(APIView):
         return Response(EnrollmentSerializer(qs, many=True).data)
 
 
+class StudentDropEnrollmentView(APIView):
+    permission_classes = [IsActiveStudent]
+
+    def delete(self, request, pk):
+        try:
+            enrollment = Enrollment.objects.get(
+                pk=pk, student=request.user.student_profile
+            )
+        except Enrollment.DoesNotExist:
+            return Response({"detail": "Enrollment not found."}, status=404)
+
+        if enrollment.status != Enrollment.Status.APPROVED:
+            return Response(
+                {"detail": "Only approved enrollments can be dropped."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        enrollment.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
 class LecturerAllocationListView(APIView):
     permission_classes = [IsActiveLecturer]
 
@@ -170,6 +193,7 @@ class MaterialUploadView(APIView):
             uploader=request.user.lecturer_profile,
             title=request.data.get("title", upload.name),
             file=upload,
+            description=request.data.get("description", "").strip(),
         )
         if not material.file or not material.file.storage.exists(material.file.name):
             return Response(
@@ -283,6 +307,38 @@ class StudentRecentMaterialsView(APIView):
         return Response(CourseMaterialSerializer(materials, many=True).data)
 
 
+class LecturerAllocationStudentExportView(APIView):
+    permission_classes = [IsActiveLecturer]
+
+    def get(self, request, allocation_pk):
+        try:
+            allocation = CourseAllocation.objects.select_related(
+                "course", "session", "lecturer__user"
+            ).get(pk=allocation_pk, lecturer=request.user.lecturer_profile)
+        except CourseAllocation.DoesNotExist:
+            return Response({"detail": "Allocation not found."}, status=404)
+
+        enrollments = Enrollment.objects.filter(allocation=allocation).select_related(
+            "student__user"
+        ).order_by("student__user__last_name", "student__user__first_name")
+
+        output = io.StringIO()
+        writer = csv.writer(output)
+        writer.writerow(["Matric Number", "Full Name", "Programme", "Email", "Enrollment Status"])
+
+        for enrollment in enrollments:
+            writer.writerow([
+                enrollment.student.matric_number,
+                enrollment.student.user.get_full_name(),
+                enrollment.student.get_programme_display(),
+                enrollment.student.user.email,
+                enrollment.status,
+            ])
+
+        response = HttpResponse(output.getvalue(), content_type="text/csv; charset=utf-8")
+        filename = f"{allocation.course.code.lower()}-students.csv"
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
 # ── Admin views ──────────────────────────────────────────────────────────────
 
 class AdminAllocateCourseView(APIView):

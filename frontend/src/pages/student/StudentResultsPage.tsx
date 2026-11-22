@@ -93,12 +93,12 @@ export default function StudentResultsPage() {
     <div className="container py-4" style={{ maxWidth: 900 }}>
       <div className="d-flex justify-content-between align-items-center mb-4">
         <div>
-          <h4 className="fw-bold mb-0">Academic Progression</h4>
-          <p className="text-muted small mb-0">
+          <h4 className="fw-bold mb-0 text-white">Academic Progression</h4>
+          <p className="text-white small mb-0">
             Approved results only — semester by semester, with GPA and CGPA
           </p>
         </div>
-        <Link to="/student/dashboard" className="btn btn-outline-secondary btn-sm">← Dashboard</Link>
+        <Link to="/student/dashboard" className="btn btn-outline-secondary btn-sm text-white">← Dashboard</Link>
       </div>
 
       {results.length === 0 ? (

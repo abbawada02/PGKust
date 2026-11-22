@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
@@ -48,7 +48,20 @@ export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
-        <Navbar />
+        <AppRoutes />
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}
+
+function AppRoutes() {
+  const { pathname } = useLocation();
+  const isAuthPage = ["/login", "/register/student", "/register/lecturer"].includes(pathname);
+
+  return (
+    <div className={`app-shell${isAuthPage ? " auth-shell" : ""}`}>
+      {!isAuthPage && <Navbar />}
+      <main className={`app-main${isAuthPage ? " auth-main" : ""}`}>
         <Routes>
           {/* Public */}
           <Route path="/"                    element={<RoleRedirect />} />
@@ -104,7 +117,7 @@ export default function App() {
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+      </main>
+    </div>
   );
 }

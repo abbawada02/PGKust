@@ -63,18 +63,23 @@ export const getAllStudents = (statusFilter?: string, search?: string) =>
 export const getAdminStudentReview = (pk: number) =>
   api.get<StudentReview>(`/accounts/admin/students/${pk}/review/`);
 
-export const updateStudent = (pk: number, data: {
-  first_name?: string;
-  last_name?: string;
-  phone_number?: string;
-  matric_number?: string;
-  programme?: StudentProfile["programme"];
-  admission_year?: number;
-}) =>
+export const updateStudent = (
+  pk: number,
+  data: Partial<Pick<
+    StudentProfile,
+    "first_name" | "last_name" | "phone_number" | "matric_number" | "programme" | "admission_year" | "supervisor"
+  >>,
+) =>
   api.patch<StudentProfile>(`/accounts/admin/students/${pk}/`, data);
+
+export const getSupervisedStudents = () =>
+  api.get<StudentProfile[]>("/accounts/lecturer/students/");
 
 export const approveStudent = (pk: number, action: "approve" | "reject") =>
   api.post(`/accounts/admin/students/${pk}/approve/`, { action });
+
+export const changeStudentStatus = (pk: number, action: "reactivate" | "graduate" | "suspend") =>
+  api.post<StudentProfile>(`/accounts/admin/students/${pk}/status/`, { action });
 
 export const getPendingLecturers = () =>
   api.get<LecturerProfile[]>("/accounts/admin/lecturers/pending/");
@@ -87,14 +92,11 @@ export const getAllLecturers = (statusFilter?: string, search?: string) =>
     },
   });
 
-export const updateLecturer = (pk: number, data: {
-  first_name?: string;
-  last_name?: string;
-  phone_number?: string;
-  staff_id?: string;
-  specialization?: string;
-  is_supervisor?: boolean;
-}) =>
+export const updateLecturer = (
+  pk: number,
+  data: Partial<Pick<LecturerProfile, "first_name" | "last_name" | "staff_id" | "specialization" | "is_supervisor">>
+    & { phone_number?: string },
+) =>
   api.patch<LecturerProfile>(`/accounts/admin/lecturers/${pk}/`, data);
 
 export const approveLecturer = (pk: number, action: "approve" | "reject") =>

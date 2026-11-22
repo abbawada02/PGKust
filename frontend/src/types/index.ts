@@ -59,9 +59,13 @@ export interface StudentProfile {
   admission_year: number;
   status: ProfileStatus;
   profile_picture: string | null;
+  supervisor: number | null;
+  supervisor_name: string | null;
+  supervisor_email: string | null;
+  supervisor_phone_number: string | null;
 }
 
-export interface StudentReview extends StudentProfile {
+export interface StudentReview extends Omit<StudentProfile, "supervisor"> {
   programme_display: string;
   registration_note: string;
   supervisor: {

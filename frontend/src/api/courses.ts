@@ -11,6 +11,8 @@ export const getTimetable = () => api.get<TimetableEntry[]>("/courses/timetable/
 export const enroll = (allocation: number) =>
   api.post<Enrollment>("/courses/enroll/", { allocation });
 export const getMyEnrollments = () => api.get<Enrollment[]>("/courses/enrollments/");
+export const dropEnrollment = (enrollmentId: number) =>
+  api.delete(`/courses/enrollments/${enrollmentId}/drop/`);
 export const getAvailableAllocations = () =>
   api.get<AvailableAllocation[]>("/courses/available/");
 export const getMyAllocations = () => api.get<CourseAllocation[]>("/courses/allocations/");

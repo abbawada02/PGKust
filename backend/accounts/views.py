@@ -12,7 +12,7 @@ from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework_simplejwt.views import TokenObtainPairView
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.exceptions import TokenError
 from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
@@ -25,11 +25,11 @@ from .serializers import (
     UserMeSerializer, StudentProfileSerializer, LecturerProfileSerializer,
     AdminStudentReviewSerializer,
     AdminUpdateStudentSerializer, AdminUpdateLecturerSerializer,
-    PGMSTokenObtainPairSerializer,
+    PGMSTokenObtainPairSerializer, PGMSTokenRefreshSerializer, STUDENT_INACCESSIBLE_MESSAGES,
     PasswordResetRequestSerializer, PasswordResetConfirmSerializer,
     ChangePasswordSerializer, SelfProfileUpdateSerializer,
 )
-from .permissions import IsAdmin, IsStudent, IsLecturer
+from .permissions import IsActiveLecturer, IsAdmin, IsStudent, IsLecturer
 
 logger = logging.getLogger(__name__)
 PASSWORD_RESET_RESPONSE = {
@@ -60,6 +60,11 @@ class LoginView(TokenObtainPairView):
     serializer_class = PGMSTokenObtainPairSerializer
 
 
+class RefreshView(TokenRefreshView):
+    """POST /api/auth/refresh/ — rejects suspended/graduated students."""
+    serializer_class = PGMSTokenRefreshSerializer
+
+
 class LogoutView(APIView):
     """POST /api/auth/logout/  — blacklists the refresh token."""
     permission_classes = [IsAuthenticated]
@@ -81,6 +86,10 @@ class MeView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        profile = getattr(request.user, 'student_profile', None) if request.user.is_student else None
+        if profile and profile.status != StudentProfile.Status.ACTIVE:
+            return Response({'detail': STUDENT_INACCESSIBLE_MESSAGES[profile.status]},
+                            status=status.HTTP_403_FORBIDDEN)
         serializer = UserMeSerializer(request.user)
         return Response(serializer.data)
 
@@ -292,7 +301,7 @@ class AllStudentsView(APIView):
     permission_classes = [IsAdmin]
 
     def get(self, request):
-        qs = StudentProfile.objects.select_related('user').all()
+        qs = StudentProfile.objects.select_related('user', 'supervisor__user').all()
         status_param = request.query_params.get('status')
         if status_param:
             status_param = status_param.upper()
@@ -336,7 +345,8 @@ class PendingStudentsView(APIView):
     permission_classes = [IsAdmin]
 
     def get(self, request):
-        qs = StudentProfile.objects.filter(status=StudentProfile.Status.PENDING).select_related('user')
+        qs = StudentProfile.objects.filter(status=StudentProfile.Status.PENDING).select_related(
+            'user', 'supervisor__user')
         serializer = StudentProfileSerializer(qs, many=True)
         return Response(serializer.data)
 
@@ -347,14 +357,73 @@ class AdminUpdateStudentView(APIView):
 
     def patch(self, request, pk):
         try:
-            profile = StudentProfile.objects.select_related('user').get(pk=pk)
+            profile = StudentProfile.objects.select_related('user', 'supervisor__user').get(pk=pk)
         except StudentProfile.DoesNotExist:
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
         serializer = AdminUpdateStudentSerializer(profile, data=request.data, partial=True)
         if not serializer.is_valid():
             return Response({'success': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+        previous_supervisor = profile.supervisor
         serializer.save()
+        current_supervisor = profile.supervisor
+        if previous_supervisor != current_supervisor:
+            student_name = profile.user.get_full_name()
+            programme = profile.get_programme_display()
+            if current_supervisor:
+                supervisor_message = (
+                    f'You have been assigned as the academic supervisor for {student_name} '
+                    f'({profile.matric_number}), a {programme} student.'
+                )
+                notify(
+                    recipient=current_supervisor.user,
+                    title='New Student Assigned',
+                    message=supervisor_message,
+                    notification_type='SUPERVISOR',
+                    link='/lecturer/dashboard',
+                )
+                student_message = (
+                    f'{current_supervisor.user.get_full_name()} has been assigned as your academic '
+                    f'supervisor. Contact: {current_supervisor.user.email}'
+                )
+                if current_supervisor.user.phone_number:
+                    student_message += f' · {current_supervisor.user.phone_number}'
+                student_title = 'Academic Supervisor Assigned'
+            else:
+                student_message = (
+                    'Your academic supervisor assignment has been removed. '
+                    'Please contact the PG Coordinator for more information.'
+                )
+                student_title = 'Academic Supervisor Assignment Updated'
+
+            notify(
+                recipient=profile.user,
+                title=student_title,
+                message=student_message,
+                notification_type='SUPERVISOR',
+                link='/student/dashboard',
+            )
+            if previous_supervisor:
+                notify(
+                    recipient=previous_supervisor.user,
+                    title='Student Assignment Updated',
+                    message=f'You are no longer assigned as the academic supervisor for '
+                    f'{student_name} ({profile.matric_number}).',
+                    notification_type='SUPERVISOR',
+                    link='/lecturer/dashboard',
+                )
         return Response(StudentProfileSerializer(profile).data)
+
+
+class LecturerSupervisedStudentsView(APIView):
+    """GET /api/accounts/lecturer/students/ — students assigned to the lecturer."""
+    permission_classes = [IsActiveLecturer]
+
+    def get(self, request):
+        students = StudentProfile.objects.filter(
+            supervisor__user=request.user,
+        ).select_related('user', 'supervisor__user').order_by(
+            'user__last_name', 'user__first_name', 'matric_number')
+        return Response(StudentProfileSerializer(students, many=True).data)
 
 
 class ApproveStudentView(APIView):
@@ -390,6 +459,54 @@ class ApproveStudentView(APIView):
             return Response({'detail': 'Student rejected.'})
         return Response({'detail': 'Invalid action. Use approve or reject.'},
                         status=status.HTTP_400_BAD_REQUEST)
+
+
+class StudentStatusView(APIView):
+    """POST /api/accounts/admin/students/<pk>/status/ — action: reactivate | graduate | suspend"""
+    permission_classes = [IsAdmin]
+
+    TRANSITIONS = {
+        'reactivate': (
+            {StudentProfile.Status.SUSPENDED, StudentProfile.Status.GRADUATED},
+            StudentProfile.Status.ACTIVE,
+            'Account Reactivated',
+            'Your student account has been reactivated. You can log in again.',
+        ),
+        'graduate': (
+            {StudentProfile.Status.ACTIVE},
+            StudentProfile.Status.GRADUATED,
+            'Congratulations on Graduating',
+            'You have been marked as graduated. Portal access has now ended.',
+        ),
+        'suspend': (
+            {StudentProfile.Status.ACTIVE},
+            StudentProfile.Status.SUSPENDED,
+            'Account Suspended',
+            'Your student account has been suspended. Contact the PG Coordinator.',
+        ),
+    }
+
+    def post(self, request, pk):
+        try:
+            profile = StudentProfile.objects.select_related('user').get(pk=pk)
+        except StudentProfile.DoesNotExist:
+            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+
+        transition = self.TRANSITIONS.get(request.data.get('action'))
+        if transition is None:
+            return Response({'detail': 'Invalid action. Use reactivate, graduate or suspend.'},
+                            status=status.HTTP_400_BAD_REQUEST)
+        allowed_from, new_status, title, message = transition
+        if profile.status not in allowed_from:
+            return Response(
+                {'detail': f'Cannot do this for a student whose status is {profile.status}.'},
+                status=status.HTTP_400_BAD_REQUEST)
+
+        profile.status = new_status
+        profile.save(update_fields=['status'])
+        notify(recipient=profile.user, title=title, message=message,
+               notification_type='REGISTRATION')
+        return Response(StudentProfileSerializer(profile).data)
 
 
 class AllLecturersView(APIView):
