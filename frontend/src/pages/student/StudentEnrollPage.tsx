@@ -12,20 +12,36 @@ export default function StudentEnrollPage() {
   const [success, setSuccess] = useState("");
   const [enrollingId, setEnrollingId] = useState<number | null>(null);
 
+  const fetchAllocations = useCallback(async () => {
+    const { data } = await getAvailableAllocations();
+    return data;
+  }, []);
+
   const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
     try {
-      const { data } = await getAvailableAllocations();
+      const data = await fetchAllocations();
       setAllocations(data);
     } catch {
       setError("Failed to load available courses.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchAllocations]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    fetchAllocations()
+      .then((data) => {
+        if (active) setAllocations(data);
+      })
+      .catch(() => {
+        if (active) setError("Failed to load available courses.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [fetchAllocations]);
 
   const handleEnroll = async (allocationId: number) => {
     setEnrollingId(allocationId);

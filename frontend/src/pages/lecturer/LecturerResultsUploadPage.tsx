@@ -37,6 +37,7 @@ export default function LecturerResultsUploadPage() {
   }, [preselected]);
 
   const allocation = allocations.find((a) => a.id === allocationId) ?? null;
+  const batchApproved = allocation?.result_batch_status === "APPROVED";
 
   async function apiErrorDetail(err: unknown): Promise<string | undefined> {
     if (!isAxiosError(err) || !err.response) return undefined;
@@ -135,6 +136,13 @@ export default function LecturerResultsUploadPage() {
         </div>
       </div>
 
+      {batchApproved ? (
+        <div className="alert alert-success" role="status">
+          <strong>Approved — Read Only.</strong> This result batch has been approved and published.
+          Scores remain available for viewing, but uploads and edits are locked.
+        </div>
+      ) : (
+        <>
       <div className="card border-0 shadow-sm mb-4">
         <div className="card-header bg-white fw-semibold">2. Download Blank Score Sheet</div>
         <div className="card-body">
@@ -179,15 +187,25 @@ export default function LecturerResultsUploadPage() {
           </form>
         </div>
       </div>
+        </>
+      )}
 
       {report && (
         <div className="card border-0 shadow-sm">
           <div className="card-header bg-white fw-semibold">Upload Report</div>
           <div className="card-body">
-            <div className="alert alert-success py-2">
-              {report.uploaded} result{report.uploaded === 1 ? "" : "s"} uploaded.
-              Batch status: <strong>{report.batch_status}</strong> (results become visible to
-              students after PG Coordinator approval).
+            <div className={`alert py-2 ${report.uploaded > 0 && report.errors.length === 0 && report.students_without_scores.length === 0 ? "alert-success" : report.uploaded > 0 ? "alert-warning" : "alert-danger"}`}>
+              {report.uploaded > 0 ? (
+                <>
+                  {report.uploaded} result{report.uploaded === 1 ? "" : "s"} uploaded.
+                  Batch status: <strong>{report.batch_status}</strong> (results become visible to
+                  students after PG Coordinator approval).
+                  {(report.errors.length > 0 || report.students_without_scores.length > 0) &&
+                    " Some results still need attention; see the details below."}
+                </>
+              ) : (
+                "No results were uploaded. Resolve the issues below and upload the score sheet again."
+              )}
             </div>
             {report.errors.length > 0 && (
               <>

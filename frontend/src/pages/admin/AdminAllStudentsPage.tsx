@@ -1,5 +1,11 @@
-import { useState, useEffect, useCallback } from "react";
-import { getAllLecturers, getAllStudents, updateStudent, changeStudentStatus } from "../../api/auth";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  changeStudentStatus,
+  getAllLecturers,
+  getAllStudents,
+  updateStudent,
+} from "../../api/auth";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
 import type { LecturerProfile, StudentProfile, ProgrammeType } from "../../types";
@@ -13,45 +19,57 @@ interface EditForm {
   supervisor: number | null;
 }
 
+type StudentStatusAction = "reactivate" | "graduate" | "suspend";
+
 export default function AdminAllStudentsPage() {
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [supervisors, setSupervisors] = useState<LecturerProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
   const [actingId, setActingId] = useState<number | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const [studentsResponse, lecturersResponse] = await Promise.all([
-        getAllStudents(statusFilter || undefined),
-        getAllLecturers("ACTIVE"),
-      ]);
-      setStudents(studentsResponse.data);
-      setSupervisors(lecturersResponse.data.filter((lecturer) => lecturer.is_supervisor));
-    } catch {
-      setError("Could not load students or supervisors.");
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
+  const fetchStudents = useCallback(async () => {
+    const [studentsResponse, lecturersResponse] = await Promise.all([
+      getAllStudents(statusFilter || undefined, search),
+      getAllLecturers("ACTIVE"),
+    ]);
+    return {
+      students: studentsResponse.data,
+      supervisors: lecturersResponse.data.filter((lecturer) => lecturer.is_supervisor),
+    };
+  }, [search, statusFilter]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    fetchStudents()
+      .then(({ students, supervisors }) => {
+        if (!active) return;
+        setStudents(students);
+        setSupervisors(supervisors);
+      })
+      .catch(() => {
+        if (active) setError("Could not load students or supervisors. Please try again.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [fetchStudents]);
 
-  const startEdit = (s: StudentProfile) => {
-    setEditingId(s.id);
+  const startEdit = (student: StudentProfile) => {
+    setEditingId(student.id);
     setEditForm({
-      first_name: s.first_name,
-      last_name: s.last_name,
-      matric_number: s.matric_number,
-      programme: s.programme,
-      admission_year: s.admission_year,
-      supervisor: s.supervisor,
+      first_name: student.first_name,
+      last_name: student.last_name,
+      matric_number: student.matric_number,
+      programme: student.programme,
+      admission_year: student.admission_year,
+      supervisor: student.supervisor,
     });
     setError("");
   };
@@ -67,7 +85,7 @@ export default function AdminAllStudentsPage() {
     setError("");
     try {
       const { data } = await updateStudent(pk, editForm);
-      setStudents((prev) => prev.map((s) => (s.id === pk ? data : s)));
+      setStudents((current) => current.map((student) => student.id === pk ? data : student));
       cancelEdit();
     } catch {
       setError("Could not save changes. Check the fields and try again.");
@@ -76,20 +94,21 @@ export default function AdminAllStudentsPage() {
     }
   };
 
-  const handleStatusChange = async (s: StudentProfile, action: "reactivate" | "graduate" | "suspend") => {
-    const confirmations = {
-      graduate: `Mark ${s.full_name} as graduated? They will lose access to the portal.`,
-      suspend: `Suspend ${s.full_name}? They will lose access to the portal.`,
-      reactivate: `Reactivate ${s.full_name}?`,
+  const handleStatusChange = async (student: StudentProfile, action: StudentStatusAction) => {
+    const confirmations: Record<StudentStatusAction, string> = {
+      graduate: `Mark ${student.full_name} as graduated? They will lose access to the portal.`,
+      suspend: `Suspend ${student.full_name}? They will lose access to the portal.`,
+      reactivate: `Reactivate ${student.full_name}?`,
     };
     if (!window.confirm(confirmations[action])) return;
-    setActingId(s.id);
+
+    setActingId(student.id);
     setError("");
     try {
-      const { data } = await changeStudentStatus(s.id, action);
-      setStudents((prev) => {
-        const updated = prev.map((x) => (x.id === s.id ? data : x));
-        return statusFilter ? updated.filter((x) => x.status === statusFilter) : updated;
+      const { data } = await changeStudentStatus(student.id, action);
+      setStudents((current) => {
+        const updated = current.map((item) => item.id === student.id ? data : item);
+        return statusFilter ? updated.filter((item) => item.status === statusFilter) : updated;
       });
     } catch {
       setError("Could not change the student's status. Please try again.");
@@ -102,22 +121,41 @@ export default function AdminAllStudentsPage() {
 
   return (
     <div className="container py-4">
-      <h4 className="fw-bold mb-1 text-white">All Students</h4>
-      <p className="text-white">View and edit all registered students, regardless of status</p>
+      <div className="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <h4 className="fw-bold mb-1 text-white">All Students</h4>
+          <p className="text-white mb-0">Search, edit, assign supervisors, and manage student status.</p>
+        </div>
+        <Link to="/admin/students" className="btn btn-outline-light btn-sm">Pending Approvals</Link>
+      </div>
       <Alert message={error} />
 
-      <div className="mb-3" style={{ maxWidth: 220 }}>
-        <select
-          className="form-select form-select-sm"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="">All Statuses</option>
-          <option value="PENDING">Pending</option>
-          <option value="ACTIVE">Active</option>
-          <option value="SUSPENDED">Suspended</option>
-          <option value="GRADUATED">Graduated</option>
-        </select>
+      <div className="row g-2 mb-3">
+        <div className="col-md-5">
+          <label className="visually-hidden" htmlFor="student-search">Search students</label>
+          <input
+            id="student-search"
+            className="form-control form-control-sm"
+            placeholder="Search name, email or matric number"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <div className="col-md-3">
+          <label className="visually-hidden" htmlFor="student-status">Filter by status</label>
+          <select
+            id="student-status"
+            className="form-select form-select-sm"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
+            <option value="">All Statuses</option>
+            <option value="PENDING">Pending</option>
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+            <option value="GRADUATED">Graduated</option>
+          </select>
+        </div>
       </div>
 
       {students.length === 0 ? (
@@ -141,48 +179,64 @@ export default function AdminAllStudentsPage() {
                 </tr>
               </thead>
               <tbody>
-                {students.map((s) => {
-                  const isEditing = editingId === s.id;
+                {students.map((student) => {
+                  const isEditing = editingId === student.id;
                   return (
-                    <tr key={s.id}>
+                    <tr key={student.id}>
                       {isEditing && editForm ? (
                         <>
                           <td className="d-flex gap-1">
-                            <input className="form-control form-control-sm" style={{ width: 100 }}
+                            <input
+                              aria-label="First name"
+                              className="form-control form-control-sm"
                               value={editForm.first_name}
-                              onChange={(e) => setEditForm({ ...editForm, first_name: e.target.value })} />
-                            <input className="form-control form-control-sm" style={{ width: 100 }}
+                              onChange={(event) => setEditForm({ ...editForm, first_name: event.target.value })}
+                            />
+                            <input
+                              aria-label="Last name"
+                              className="form-control form-control-sm"
                               value={editForm.last_name}
-                              onChange={(e) => setEditForm({ ...editForm, last_name: e.target.value })} />
+                              onChange={(event) => setEditForm({ ...editForm, last_name: event.target.value })}
+                            />
                           </td>
-                          <td>{s.email}</td>
+                          <td>{student.email}</td>
                           <td>
-                            <input className="form-control form-control-sm"
+                            <input
+                              aria-label="Matric number"
+                              className="form-control form-control-sm"
                               value={editForm.matric_number}
-                              onChange={(e) => setEditForm({ ...editForm, matric_number: e.target.value })} />
+                              onChange={(event) => setEditForm({ ...editForm, matric_number: event.target.value })}
+                            />
                           </td>
                           <td>
-                            <select className="form-select form-select-sm"
+                            <select
+                              aria-label="Programme"
+                              className="form-select form-select-sm"
                               value={editForm.programme}
-                              onChange={(e) => setEditForm({ ...editForm, programme: e.target.value as ProgrammeType })}>
+                              onChange={(event) => setEditForm({
+                                ...editForm,
+                                programme: event.target.value as ProgrammeType,
+                              })}
+                            >
                               <option value="MSC">MSc</option>
                               <option value="PHD">PhD</option>
                             </select>
                           </td>
                           <td>
                             <select
+                              aria-label="Supervisor"
                               className="form-select form-select-sm"
                               value={editForm.supervisor ?? ""}
-                              onChange={(e) => setEditForm({
+                              onChange={(event) => setEditForm({
                                 ...editForm,
-                                supervisor: e.target.value ? Number(e.target.value) : null,
+                                supervisor: event.target.value ? Number(event.target.value) : null,
                               })}
                             >
                               <option value="">Unassigned</option>
                               {editForm.supervisor !== null
                                 && !supervisors.some((lecturer) => lecturer.id === editForm.supervisor) && (
                                   <option value={editForm.supervisor}>
-                                    {s.supervisor_name || "Current supervisor"} (currently unavailable)
+                                    {student.supervisor_name || "Current supervisor"} (unavailable)
                                   </option>
                                 )}
                               {supervisors.map((lecturer) => (
@@ -193,53 +247,83 @@ export default function AdminAllStudentsPage() {
                             </select>
                           </td>
                           <td>
-                            <input type="number" className="form-control form-control-sm" style={{ width: 90 }}
+                            <input
+                              aria-label="Admission year"
+                              type="number"
+                              className="form-control form-control-sm"
                               value={editForm.admission_year}
-                              onChange={(e) => setEditForm({ ...editForm, admission_year: Number(e.target.value) })} />
+                              onChange={(event) => setEditForm({
+                                ...editForm,
+                                admission_year: Number(event.target.value),
+                              })}
+                            />
                           </td>
-                          <td>{s.status}</td>
+                          <td>{student.status}</td>
                           <td className="text-end">
-                            <button className="btn btn-sm btn-primary me-2" disabled={saving}
-                              onClick={() => void saveEdit(s.id)}>
+                            <button
+                              className="btn btn-sm btn-primary me-2"
+                              disabled={saving}
+                              onClick={() => void saveEdit(student.id)}
+                            >
                               {saving ? "…" : "Save"}
                             </button>
-                            <button className="btn btn-sm btn-outline-secondary" disabled={saving} onClick={cancelEdit}>
+                            <button
+                              className="btn btn-sm btn-outline-secondary"
+                              disabled={saving}
+                              onClick={cancelEdit}
+                            >
                               Cancel
                             </button>
                           </td>
                         </>
                       ) : (
                         <>
-                          <td>{s.full_name}</td>
-                          <td>{s.email}</td>
-                          <td>{s.matric_number}</td>
-                          <td>{s.programme}</td>
-                          <td>{s.supervisor_name || "—"}</td>
-                          <td>{s.admission_year}</td>
+                          <td>{student.full_name}</td>
+                          <td>{student.email}</td>
+                          <td>{student.matric_number}</td>
+                          <td>{student.programme}</td>
+                          <td>{student.supervisor_name || "—"}</td>
+                          <td>{student.admission_year}</td>
                           <td>
-                            <span className={`badge ${s.status === "ACTIVE" ? "bg-success" : s.status === "SUSPENDED" ? "bg-danger" : "bg-secondary"}`}>
-                              {s.status}
+                            <span className={`badge ${student.status === "ACTIVE"
+                              ? "bg-success"
+                              : student.status === "SUSPENDED"
+                                ? "bg-danger"
+                                : "bg-secondary"}`}>
+                              {student.status}
                             </span>
                           </td>
                           <td className="text-end">
-                            <button className="btn btn-sm btn-outline-secondary me-2" onClick={() => startEdit(s)}>
+                            <button
+                              className="btn btn-sm btn-outline-secondary me-2"
+                              onClick={() => startEdit(student)}
+                            >
                               Edit
                             </button>
-                            {s.status === "ACTIVE" && (
+                            {student.status === "ACTIVE" && (
                               <>
-                                <button className="btn btn-sm btn-outline-primary me-2" disabled={actingId === s.id}
-                                  onClick={() => void handleStatusChange(s, "graduate")}>
+                                <button
+                                  className="btn btn-sm btn-outline-primary me-2"
+                                  disabled={actingId === student.id}
+                                  onClick={() => void handleStatusChange(student, "graduate")}
+                                >
                                   Graduate
                                 </button>
-                                <button className="btn btn-sm btn-outline-danger" disabled={actingId === s.id}
-                                  onClick={() => void handleStatusChange(s, "suspend")}>
+                                <button
+                                  className="btn btn-sm btn-outline-danger"
+                                  disabled={actingId === student.id}
+                                  onClick={() => void handleStatusChange(student, "suspend")}
+                                >
                                   Suspend
                                 </button>
                               </>
                             )}
-                            {(s.status === "SUSPENDED" || s.status === "GRADUATED") && (
-                              <button className="btn btn-sm btn-success" disabled={actingId === s.id}
-                                onClick={() => void handleStatusChange(s, "reactivate")}>
+                            {(student.status === "SUSPENDED" || student.status === "GRADUATED") && (
+                              <button
+                                className="btn btn-sm btn-success"
+                                disabled={actingId === student.id}
+                                onClick={() => void handleStatusChange(student, "reactivate")}
+                              >
                                 Reactivate
                               </button>
                             )}

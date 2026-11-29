@@ -54,6 +54,7 @@ export default function LecturerMaterialsPage() {
   const [uploadSuccess, setUploadSuccess] = useState("");
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [deleteError, setDeleteError] = useState("");
+  const [deleteSuccess, setDeleteSuccess] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -95,14 +96,17 @@ export default function LecturerMaterialsPage() {
   }
 
   async function handleDelete(material: CourseMaterial) {
-    if (!window.confirm(`Delete "${material.title}"? This also removes its file.`)) return;
+    if (!window.confirm(`Delete "${material.title}"? This will permanently remove the uploaded file.`)) return;
     setDeletingId(material.id);
     setDeleteError("");
+    setDeleteSuccess("");
     try {
       await deleteMaterial(pk, material.id);
-      setMaterials((prev) => prev.filter((item) => item.id !== material.id));
-    } catch (error: unknown) {
-      setDeleteError(requestFailureMessage(error, "Could not delete this material. Please try again."));
+      setMaterials((previous) => previous.filter((item) => item.id !== material.id));
+      setDeleteSuccess("Material deleted successfully.");
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined;
+      setDeleteError(detail ?? "Could not delete this material. Please try again.");
     } finally {
       setDeletingId(null);
     }
@@ -184,6 +188,8 @@ export default function LecturerMaterialsPage() {
       </div>
 
       {/* Materials List */}
+      {deleteError && <div className="alert alert-danger py-2" role="alert">{deleteError}</div>}
+      {deleteSuccess && <div className="alert alert-success py-2" role="status">{deleteSuccess}</div>}
       <div className="card border-0 shadow-sm">
         <div className="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
           <span>Uploaded Materials</span>
@@ -197,10 +203,7 @@ export default function LecturerMaterialsPage() {
         ) : (
           <ul className="list-group list-group-flush">
             {materials.map((m) => (
-              <li
-                key={m.id}
-                className="list-group-item d-flex justify-content-between align-items-center py-3"
-              >
+              <li key={m.id} className="list-group-item d-flex justify-content-between align-items-center py-3 gap-3">
                 <div>
                   <span className="me-2 fs-5">{fileIcon(m.file)}</span>
                   <span className="fw-semibold">{m.title}</span>
@@ -215,7 +218,7 @@ export default function LecturerMaterialsPage() {
                     })}
                   </div>
                 </div>
-                <div className="d-flex align-items-center gap-2">
+                <div className="d-flex align-items-center gap-2 flex-shrink-0">
                   {m.file_available ? (
                     <a
                       href={m.file}
@@ -226,18 +229,18 @@ export default function LecturerMaterialsPage() {
                       Download
                     </a>
                   ) : (
-                    <span className="text-danger small" title="The file is missing from server storage.">
-                      File missing — re-upload
-                    </span>
+                    <span className="text-danger small">File missing from media storage</span>
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-outline-danger"
-                    disabled={deletingId === m.id}
-                    onClick={() => { void handleDelete(m); }}
-                  >
-                    {deletingId === m.id ? "Deleting…" : "Delete"}
-                  </button>
+                  {m.can_delete && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-danger"
+                      disabled={deletingId !== null}
+                      onClick={() => void handleDelete(m)}
+                    >
+                      {deletingId === m.id ? "Deleting…" : "Delete"}
+                    </button>
+                  )}
                 </div>
               </li>
             ))}

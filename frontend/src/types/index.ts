@@ -11,16 +11,31 @@ export interface ResultBatchCourseProgress {
   allocation: number;
   course_code: string;
   course_title: string;
+  programme_name: string;
   lecturer: string;
   lecturer_email: string;
+  status: "COMPLETE" | "INCOMPLETE" | "NOT_UPLOADED" | "NO_ENROLLMENTS";
   submitted: boolean;
+  expected_result_count: number;
   result_count: number;
+  submitted_results: {
+    matric_number: string;
+    student_name: string;
+    score: string;
+    grade: GradeValue;
+    grade_point: number;
+  }[];
+  missing_students: {
+    matric_number: string;
+    student_name: string;
+  }[];
 }
 
 export interface ResultBatchProgress {
   expected_course_count: number;
   submitted_course_count: number;
   missing_course_count: number;
+  no_enrollment_course_count: number;
   courses: ResultBatchCourseProgress[];
 }
 export type APRStatus =
@@ -50,6 +65,40 @@ export interface StudentProfile {
   supervisor_phone_number: string | null;
 }
 
+export interface StudentReview extends Omit<StudentProfile, "supervisor"> {
+  programme_display: string;
+  registration_note: string;
+  supervisor: {
+    id: number;
+    full_name: string;
+    staff_id: string;
+    specialization: string;
+  } | null;
+  enrollments: {
+    id: number;
+    course_code: string;
+    course_title: string;
+    session_name: string;
+    semester: Semester;
+    status: "PENDING" | "APPROVED" | "REJECTED";
+    result: {
+      score: string;
+      grade: string;
+      grade_point: number;
+      batch_status: string;
+    } | null;
+  }[];
+  semester_gpas: SemesterGPA[];
+  cumulative_gpa: CumulativeGPA | null;
+  annual_progress_reports: {
+    id: number;
+    session_name: string;
+    year_of_study: number;
+    status: APRStatus;
+    progression_cleared: boolean;
+  }[];
+}
+
 export interface LecturerProfile {
   id: number;
   email: string;
@@ -74,6 +123,8 @@ export interface AuthUser {
   email: string;
   first_name: string;
   last_name: string;
+  phone_number: string;
+  profile_picture: string | null;
   role: UserRole;
   profile: StudentProfile | LecturerProfile | AdminProfile | null;
 }
@@ -84,8 +135,17 @@ export interface AcademicSession {
   id: number;
   name: string;
   is_current: boolean;
+  department_fee: string;
   start_date: string;
   end_date: string;
+}
+
+export interface Programme {
+  id: number;
+  name: string;
+  programme_type: ProgrammeType;
+  duration_years: number;
+  description: string;
 }
 
 export interface Course {
@@ -98,6 +158,7 @@ export interface Course {
   programme_name: string;
   is_elective: boolean;
   is_active: boolean;
+  description: string;
 }
 
 export interface CourseAllocation {
@@ -106,12 +167,14 @@ export interface CourseAllocation {
   course_code: string;
   course_title: string;
   credit_units: number;
+  programme_name: string;
   lecturer: number;
   lecturer_name: string;
   session: number;
   session_name: string;
   semester: Semester;
   enrolled_count: number;
+  result_batch_status: ResultBatchStatus | null;
 }
 
 export interface AvailableAllocation {
@@ -155,10 +218,13 @@ export interface Enrollment {
 export interface CourseMaterial {
   id: number;
   allocation: number;
+  course_code: string;
+  course_title: string;
   title: string;
-  file: string;
   description: string;
+  file: string;
   file_available: boolean;
+  can_delete: boolean;
   uploaded_at: string;
 }
 

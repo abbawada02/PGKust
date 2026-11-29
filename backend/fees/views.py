@@ -17,6 +17,19 @@ from .serializers import FeePaymentSerializer
 
 
 def _current_academic_year():
+    """Returns the academic year identifier that fee payments are tracked against.
+
+    This must match `courses.models.AcademicSession.name` for the session that is
+    currently active, since course allocations/enrollments/materials access are
+    all keyed off that session's name (see MaterialListView and accounts.mixins).
+    Falls back to a calendar-derived value only if no session has been configured
+    yet, so the fee module still works before an admin sets one up.
+    """
+    from courses.models import AcademicSession
+    current = AcademicSession.objects.filter(is_current=True).first()
+    if current:
+        return current.name
+
     from datetime import date
     y = date.today().year
     # Academic year starts September

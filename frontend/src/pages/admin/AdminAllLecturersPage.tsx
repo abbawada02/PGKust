@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { getAllLecturers, updateLecturer } from "../../api/auth";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
@@ -17,33 +18,39 @@ export default function AdminAllLecturersPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [search, setSearch] = useState("");
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editForm, setEditForm] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const { data } = await getAllLecturers(statusFilter || undefined);
-      setLecturers(data);
-    } catch {
-      setError("Could not load lecturers.");
-    } finally {
-      setLoading(false);
-    }
-  }, [statusFilter]);
+  const fetchLecturers = useCallback(async () => {
+    const { data } = await getAllLecturers(statusFilter || undefined, search);
+    return data;
+  }, [search, statusFilter]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    let active = true;
+    fetchLecturers()
+      .then((data) => {
+        if (active) setLecturers(data);
+      })
+      .catch(() => {
+        if (active) setError("Could not load lecturers. Please try again.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, [fetchLecturers]);
 
-  const startEdit = (l: LecturerProfile) => {
-    setEditingId(l.id);
+  const startEdit = (lecturer: LecturerProfile) => {
+    setEditingId(lecturer.id);
     setEditForm({
-      first_name: l.first_name,
-      last_name: l.last_name,
-      staff_id: l.staff_id,
-      specialization: l.specialization,
-      is_supervisor: l.is_supervisor,
+      first_name: lecturer.first_name,
+      last_name: lecturer.last_name,
+      staff_id: lecturer.staff_id,
+      specialization: lecturer.specialization,
+      is_supervisor: lecturer.is_supervisor,
     });
     setError("");
   };
@@ -59,7 +66,7 @@ export default function AdminAllLecturersPage() {
     setError("");
     try {
       const { data } = await updateLecturer(pk, editForm);
-      setLecturers((prev) => prev.map((l) => (l.id === pk ? data : l)));
+      setLecturers((current) => current.map((lecturer) => lecturer.id === pk ? data : lecturer));
       cancelEdit();
     } catch {
       setError("Could not save changes. Check the fields and try again.");
@@ -72,20 +79,39 @@ export default function AdminAllLecturersPage() {
 
   return (
     <div className="container py-4">
-      <h4 className="fw-bold mb-1 text-white">All Lecturers</h4>
-      <p className="text-white">View and edit all registered lecturers, regardless of status</p>
+      <div className="d-flex justify-content-between align-items-center mb-3">
+        <div>
+          <h4 className="fw-bold mb-1 text-white">All Lecturers</h4>
+          <p className="text-white mb-0">Search and edit lecturers across all account statuses.</p>
+        </div>
+        <Link to="/admin/lecturers" className="btn btn-outline-light btn-sm">Pending Approvals</Link>
+      </div>
       <Alert message={error} />
 
-      <div className="mb-3" style={{ maxWidth: 220 }}>
-        <select
-          className="form-select form-select-sm"
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-        >
-          <option value="">All Statuses</option>
-          <option value="PENDING">Pending</option>
-          <option value="ACTIVE">Active</option>
-        </select>
+      <div className="row g-2 mb-3">
+        <div className="col-md-5">
+          <label className="visually-hidden" htmlFor="lecturer-search">Search lecturers</label>
+          <input
+            id="lecturer-search"
+            className="form-control form-control-sm"
+            placeholder="Search name, email or staff ID"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <div className="col-md-3">
+          <label className="visually-hidden" htmlFor="lecturer-status">Filter by status</label>
+          <select
+            id="lecturer-status"
+            className="form-select form-select-sm"
+            value={statusFilter}
+            onChange={(event) => setStatusFilter(event.target.value)}
+          >
+            <option value="">All Statuses</option>
+            <option value="PENDING">Pending</option>
+            <option value="ACTIVE">Active</option>
+          </select>
+        </div>
       </div>
 
       {lecturers.length === 0 ? (
@@ -108,61 +134,91 @@ export default function AdminAllLecturersPage() {
                 </tr>
               </thead>
               <tbody>
-                {lecturers.map((l) => {
-                  const isEditing = editingId === l.id;
+                {lecturers.map((lecturer) => {
+                  const isEditing = editingId === lecturer.id;
                   return (
-                    <tr key={l.id}>
+                    <tr key={lecturer.id}>
                       {isEditing && editForm ? (
                         <>
                           <td className="d-flex gap-1">
-                            <input className="form-control form-control-sm" style={{ width: 100 }}
+                            <input
+                              aria-label="First name"
+                              className="form-control form-control-sm"
                               value={editForm.first_name}
-                              onChange={(e) => setEditForm({ ...editForm, first_name: e.target.value })} />
-                            <input className="form-control form-control-sm" style={{ width: 100 }}
+                              onChange={(event) => setEditForm({ ...editForm, first_name: event.target.value })}
+                            />
+                            <input
+                              aria-label="Last name"
+                              className="form-control form-control-sm"
                               value={editForm.last_name}
-                              onChange={(e) => setEditForm({ ...editForm, last_name: e.target.value })} />
+                              onChange={(event) => setEditForm({ ...editForm, last_name: event.target.value })}
+                            />
                           </td>
-                          <td>{l.email}</td>
+                          <td>{lecturer.email}</td>
                           <td>
-                            <input className="form-control form-control-sm"
+                            <input
+                              aria-label="Staff ID"
+                              className="form-control form-control-sm"
                               value={editForm.staff_id}
-                              onChange={(e) => setEditForm({ ...editForm, staff_id: e.target.value })} />
+                              onChange={(event) => setEditForm({ ...editForm, staff_id: event.target.value })}
+                            />
                           </td>
                           <td>
-                            <input className="form-control form-control-sm"
+                            <input
+                              aria-label="Specialization"
+                              className="form-control form-control-sm"
                               value={editForm.specialization}
-                              onChange={(e) => setEditForm({ ...editForm, specialization: e.target.value })} />
+                              onChange={(event) => setEditForm({ ...editForm, specialization: event.target.value })}
+                            />
                           </td>
                           <td>
-                            <input type="checkbox"
+                            <input
+                              aria-label="Available as supervisor"
+                              type="checkbox"
                               checked={editForm.is_supervisor}
-                              onChange={(e) => setEditForm({ ...editForm, is_supervisor: e.target.checked })} />
+                              onChange={(event) => setEditForm({
+                                ...editForm,
+                                is_supervisor: event.target.checked,
+                              })}
+                            />
                           </td>
-                          <td>{l.status}</td>
+                          <td>{lecturer.status}</td>
                           <td className="text-end">
-                            <button className="btn btn-sm btn-primary me-2" disabled={saving}
-                              onClick={() => void saveEdit(l.id)}>
+                            <button
+                              className="btn btn-sm btn-primary me-2"
+                              disabled={saving}
+                              onClick={() => void saveEdit(lecturer.id)}
+                            >
                               {saving ? "…" : "Save"}
                             </button>
-                            <button className="btn btn-sm btn-outline-secondary" disabled={saving} onClick={cancelEdit}>
+                            <button
+                              className="btn btn-sm btn-outline-secondary"
+                              disabled={saving}
+                              onClick={cancelEdit}
+                            >
                               Cancel
                             </button>
                           </td>
                         </>
                       ) : (
                         <>
-                          <td>{l.full_name}</td>
-                          <td>{l.email}</td>
-                          <td>{l.staff_id}</td>
-                          <td>{l.specialization}</td>
-                          <td>{l.is_supervisor ? "Yes" : "No"}</td>
+                          <td>{lecturer.full_name}</td>
+                          <td>{lecturer.email}</td>
+                          <td>{lecturer.staff_id}</td>
+                          <td>{lecturer.specialization}</td>
+                          <td>{lecturer.is_supervisor ? "Yes" : "No"}</td>
                           <td>
-                            <span className={`badge ${l.status === "ACTIVE" ? "bg-success" : "bg-secondary"}`}>
-                              {l.status}
+                            <span className={`badge ${lecturer.status === "ACTIVE"
+                              ? "bg-success"
+                              : "bg-secondary"}`}>
+                              {lecturer.status}
                             </span>
                           </td>
                           <td className="text-end">
-                            <button className="btn btn-sm btn-outline-secondary" onClick={() => startEdit(l)}>
+                            <button
+                              className="btn btn-sm btn-outline-secondary"
+                              onClick={() => startEdit(lecturer)}
+                            >
                               Edit
                             </button>
                           </td>

@@ -4,6 +4,9 @@ import Navbar from "./components/Navbar";
 import ProtectedRoute from "./components/ProtectedRoute";
 
 import LoginPage from "./pages/auth/LoginPage";
+import ForgotPasswordPage from "./pages/auth/ForgotPasswordPage";
+import ResetPasswordPage from "./pages/auth/ResetPasswordPage";
+import ProfilePage from "./pages/ProfilePage";
 import StudentRegisterPage from "./pages/auth/StudentRegisterPage";
 import LecturerRegisterPage from "./pages/auth/LecturerRegisterPage";
 import StudentDashboard from "./pages/student/StudentDashboard";
@@ -23,6 +26,14 @@ import StudentEnrollPage from "./pages/student/StudentEnrollPage";
 import LecturerResultsUploadPage from "./pages/lecturer/LecturerResultsUploadPage";
 import StudentResultsPage from "./pages/student/StudentResultsPage";
 import LecturerAllocationsPage from "./pages/lecturer/LecturerAllocationsPage";
+import StudentTimetablePage from "./pages/student/StudentTimetablePage";
+import StudentMaterialsPage from "./pages/student/StudentMaterialsPage";
+import StudentCourseMaterialsPage from "./pages/student/StudentCourseMaterialsPage";
+import StudentFeesPage from "./pages/student/StudentFeesPage";
+import LecturerTimetablePage from "./pages/lecturer/LecturerTimetablePage";
+import AdminTimetablePage from "./pages/admin/AdminTimetablePage";
+import AdminAcademicPage from "./pages/admin/AdminAcademicPage";
+import AdminStudentReviewPage from "./pages/admin/AdminStudentReviewPage";
 
 function RoleRedirect() {
   const { user, loading } = useAuth();
@@ -55,6 +66,8 @@ function AppRoutes() {
           {/* Public */}
           <Route path="/"                    element={<RoleRedirect />} />
           <Route path="/login"               element={<LoginPage />} />
+          <Route path="/forgot-password"     element={<ForgotPasswordPage />} />
+          <Route path="/reset-password/:uid/:token" element={<ResetPasswordPage />} />
           <Route path="/register/student"    element={<StudentRegisterPage />} />
           <Route path="/register/lecturer"   element={<LecturerRegisterPage />} />
           <Route path="/unauthorized"        element={<div className="text-center p-5"><h3>403 — Access Denied</h3></div>} />
@@ -62,6 +75,7 @@ function AppRoutes() {
           {/* All authenticated users */}
           <Route element={<ProtectedRoute />}>
             <Route path="/notifications" element={<NotificationsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
           </Route>
 
           {/* Student */}
@@ -71,6 +85,10 @@ function AppRoutes() {
             <Route path="/student/enroll" element={<StudentEnrollPage />} />
             <Route path="/student/results" element={<StudentResultsPage />} />
             <Route path="/student/gpa" element={<StudentResultsPage />} />
+            <Route path="/student/timetable" element={<StudentTimetablePage />} />
+            <Route path="/student/materials" element={<StudentMaterialsPage />} />
+            <Route path="/student/materials/:allocationId" element={<StudentCourseMaterialsPage />} />
+            <Route path="/student/fees" element={<StudentFeesPage />} />
           </Route>
 
           {/* Lecturer */}
@@ -79,18 +97,22 @@ function AppRoutes() {
             <Route path="/lecturer/allocations" element={<LecturerAllocationsPage />} />
             <Route path="/lecturer/materials/:allocationId" element={<LecturerMaterialsPage />} />
             <Route path="/lecturer/results/upload" element={<LecturerResultsUploadPage />} />
+            <Route path="/lecturer/timetable" element={<LecturerTimetablePage />} />
           </Route>
 
           {/* Admin */}
           <Route element={<ProtectedRoute allowedRoles={["ADMIN"]} />}>
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
             <Route path="/admin/students" element={<AdminStudentsPage />} />
+            <Route path="/admin/student-review" element={<AdminStudentReviewPage />} />
             <Route path="/admin/students/all" element={<AdminAllStudentsPage />} />
             <Route path="/admin/lecturers" element={<AdminLecturersPage />} />
             <Route path="/admin/lecturers/all" element={<AdminAllLecturersPage />} />
             <Route path="/admin/courses" element={<AdminCourseAllocationPage />} />
+            <Route path="/admin/academic" element={<AdminAcademicPage />} />
             <Route path="/admin/enrollments" element={<AdminEnrollmentsPage />} />
             <Route path="/admin/results" element={<AdminResultsPage />} />
+            <Route path="/admin/timetable" element={<AdminTimetablePage />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

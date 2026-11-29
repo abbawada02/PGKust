@@ -27,17 +27,28 @@ export default function AdminCourseAllocationPage() {
   }, []);
 
   useEffect(() => {
-    setLoading(true);
-    setError("");
+    let active = true;
     Promise.all([
-      getCourses().then(({ data }) => setCourses(data)),
-      getAllLecturers("ACTIVE").then(({ data }) => setLecturers(data)),
-      getCurrentSession().then(({ data }) => setSession(data)).catch(() => setSession(null)),
-      loadAllocations(),
+      getCourses(),
+      getAllLecturers("ACTIVE"),
+      getCurrentSession().then(({ data }) => data).catch(() => null),
+      adminGetAllocations(),
     ])
-      .catch(() => setError("Failed to load course allocation data."))
-      .finally(() => setLoading(false));
-  }, [loadAllocations]);
+      .then(([coursesResponse, lecturersResponse, currentSession, allocationsResponse]) => {
+        if (!active) return;
+        setCourses(coursesResponse.data);
+        setLecturers(lecturersResponse.data);
+        setSession(currentSession);
+        setAllocations(allocationsResponse.data);
+      })
+      .catch(() => {
+        if (active) setError("Failed to load course allocation data.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
