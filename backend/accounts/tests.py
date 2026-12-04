@@ -269,6 +269,180 @@ class AdminAccountListTests(APITestCase):
         )
 
 
+class ApprovalRoleAndStateAPITests(APITestCase):
+    def setUp(self):
+        self.pg_coordinator = self._create_admin(
+            'approval-coordinator@example.com',
+            AdminProfile.AdminRole.PG_COORDINATOR,
+        )
+        self.hod = self._create_admin(
+            'approval-hod@example.com',
+            AdminProfile.AdminRole.HOD,
+        )
+        self.admin_without_profile = self._create_admin(
+            'approval-admin-no-profile@example.com',
+        )
+        self.non_admin = CustomUser.objects.create_user(
+            email='approval-non-admin@example.com',
+            password='test-password',
+            role=CustomUser.Role.STUDENT,
+        )
+        self.profile_number = 0
+
+    def _create_admin(self, email, admin_role=None):
+        user = CustomUser.objects.create_user(
+            email=email,
+            password='test-password',
+            role=CustomUser.Role.ADMIN,
+        )
+        if admin_role is not None:
+            AdminProfile.objects.create(user=user, admin_role=admin_role)
+        return user
+
+    def _create_student(self, student_status):
+        self.profile_number += 1
+        user = CustomUser.objects.create_user(
+            email=f'approval-student-{self.profile_number}@example.com',
+            password='test-password',
+            role=CustomUser.Role.STUDENT,
+        )
+        return StudentProfile.objects.create(
+            user=user,
+            programme=StudentProfile.Programme.MSC,
+            matric_number=f'APR{self.profile_number:03}',
+            admission_year=2026,
+            status=student_status,
+        )
+
+    def _create_lecturer(self, lecturer_status):
+        self.profile_number += 1
+        user = CustomUser.objects.create_user(
+            email=f'approval-lecturer-{self.profile_number}@example.com',
+            password='test-password',
+            role=CustomUser.Role.LECTURER,
+        )
+        return LecturerProfile.objects.create(
+            user=user,
+            staff_id=f'APR-L{self.profile_number:03}',
+            status=lecturer_status,
+        )
+
+    def _post_action(self, user, route_name, profile, action):
+        self.client.force_authenticate(user)
+        return self.client.post(
+            reverse(route_name, args=[profile.pk]),
+            {'action': action},
+            format='json',
+        )
+
+    def test_pg_coordinator_can_approve_pending_student(self):
+        student = self._create_student(StudentProfile.Status.PENDING)
+
+        with patch('accounts.views.notify') as notification:
+            response = self._post_action(
+                self.pg_coordinator, 'accounts:approve_student', student, 'approve'
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        student.refresh_from_db()
+        self.assertEqual(student.status, StudentProfile.Status.ACTIVE)
+        notification.assert_called_once()
+        self.assertEqual(notification.call_args.kwargs['recipient'], student.user)
+
+    def test_student_approval_requires_pg_coordinator_role(self):
+        actors = (
+            ('HOD', self.hod),
+            ('non-admin', self.non_admin),
+            ('admin without profile', self.admin_without_profile),
+        )
+
+        for label, actor in actors:
+            with self.subTest(actor=label):
+                student = self._create_student(StudentProfile.Status.PENDING)
+                with patch('accounts.views.notify') as notification:
+                    response = self._post_action(
+                        actor, 'accounts:approve_student', student, 'approve'
+                    )
+
+                self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+                student.refresh_from_db()
+                self.assertEqual(student.status, StudentProfile.Status.PENDING)
+                notification.assert_not_called()
+
+    def test_student_approval_actions_require_pending_status(self):
+        for student_status in (
+            StudentProfile.Status.ACTIVE,
+            StudentProfile.Status.SUSPENDED,
+            StudentProfile.Status.GRADUATED,
+        ):
+            for action in ('approve', 'reject'):
+                with self.subTest(student_status=student_status, action=action):
+                    student = self._create_student(student_status)
+                    with patch('accounts.views.notify') as notification:
+                        response = self._post_action(
+                            self.pg_coordinator,
+                            'accounts:approve_student',
+                            student,
+                            action,
+                        )
+
+                    self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                    student.refresh_from_db()
+                    self.assertEqual(student.status, student_status)
+                    notification.assert_not_called()
+
+    def test_hod_can_approve_pending_lecturer(self):
+        lecturer = self._create_lecturer(LecturerProfile.Status.PENDING)
+
+        with patch('accounts.views.notify') as notification:
+            response = self._post_action(
+                self.hod, 'accounts:approve_lecturer', lecturer, 'approve'
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        lecturer.refresh_from_db()
+        self.assertEqual(lecturer.status, LecturerProfile.Status.ACTIVE)
+        notification.assert_called_once()
+        self.assertEqual(notification.call_args.kwargs['recipient'], lecturer.user)
+
+    def test_lecturer_approval_requires_hod_role(self):
+        actors = (
+            ('PG Coordinator', self.pg_coordinator),
+            ('non-admin', self.non_admin),
+            ('admin without profile', self.admin_without_profile),
+        )
+
+        for label, actor in actors:
+            with self.subTest(actor=label):
+                lecturer = self._create_lecturer(LecturerProfile.Status.PENDING)
+                with patch('accounts.views.notify') as notification:
+                    response = self._post_action(
+                        actor, 'accounts:approve_lecturer', lecturer, 'approve'
+                    )
+
+                self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+                lecturer.refresh_from_db()
+                self.assertEqual(lecturer.status, LecturerProfile.Status.PENDING)
+                notification.assert_not_called()
+
+    def test_lecturer_approval_actions_require_pending_status(self):
+        for action in ('approve', 'reject'):
+            with self.subTest(action=action):
+                lecturer = self._create_lecturer(LecturerProfile.Status.ACTIVE)
+                with patch('accounts.views.notify') as notification:
+                    response = self._post_action(
+                        self.hod,
+                        'accounts:approve_lecturer',
+                        lecturer,
+                        action,
+                    )
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                lecturer.refresh_from_db()
+                self.assertEqual(lecturer.status, LecturerProfile.Status.ACTIVE)
+                notification.assert_not_called()
+
+
 class AccountSecurityAndProfileTests(APITestCase):
     def setUp(self):
         self.user = CustomUser.objects.create_user(

@@ -29,7 +29,7 @@ from .serializers import (
     PasswordResetRequestSerializer, PasswordResetConfirmSerializer,
     ChangePasswordSerializer, SelfProfileUpdateSerializer,
 )
-from .permissions import IsActiveLecturer, IsAdmin, IsStudent, IsLecturer
+from .permissions import IsActiveLecturer, IsAdmin, IsStudent, IsLecturer, IsPGCoordinator, IsHoD
 
 logger = logging.getLogger(__name__)
 PASSWORD_RESET_RESPONSE = {
@@ -428,7 +428,7 @@ class LecturerSupervisedStudentsView(APIView):
 
 class ApproveStudentView(APIView):
     """POST /api/accounts/admin/students/<pk>/approve/  — action: approve | reject"""
-    permission_classes = [IsAdmin]
+    permission_classes = [IsPGCoordinator]
 
     def post(self, request, pk):
         try:
@@ -437,6 +437,11 @@ class ApproveStudentView(APIView):
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         action = request.data.get('action')
+        if action in ('approve', 'reject') and profile.status != StudentProfile.Status.PENDING:
+            return Response(
+                {'detail': 'Only pending students can be approved or rejected.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if action == 'approve':
             profile.status = StudentProfile.Status.ACTIVE
             profile.save()
@@ -567,7 +572,7 @@ class AdminUpdateLecturerView(APIView):
 
 class ApproveLecturerView(APIView):
     """POST /api/accounts/admin/lecturers/<pk>/approve/"""
-    permission_classes = [IsAdmin]
+    permission_classes = [IsHoD]
 
     def post(self, request, pk):
         try:
@@ -576,6 +581,11 @@ class ApproveLecturerView(APIView):
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         action = request.data.get('action')
+        if action in ('approve', 'reject') and profile.status != LecturerProfile.Status.PENDING:
+            return Response(
+                {'detail': 'Only pending lecturers can be approved or rejected.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if action == 'approve':
             profile.status = LecturerProfile.Status.ACTIVE
             profile.save()
