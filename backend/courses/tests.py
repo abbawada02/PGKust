@@ -14,6 +14,7 @@ from rest_framework.test import APITestCase
 
 from accounts.models import CustomUser, LecturerProfile, StudentProfile
 from fees.models import FeePayment
+from notifications.models import Notification
 from pgms import urls as project_urls
 from results.models import Result, SemesterResultBatch
 from .models import (
@@ -811,3 +812,200 @@ class AdminAcademicCrudTests(APITestCase):
         self.assertEqual(course_delete.status_code, status.HTTP_409_CONFLICT)
         self.assertTrue(Course.objects.filter(pk=course.pk).exists())
         self.assertTrue(CourseAllocation.objects.filter(pk=allocation.pk).exists())
+
+
+class EnrollmentDropWithResultTests(APITestCase):
+    def setUp(self):
+        user = CustomUser.objects.create_user(
+            email="drop-student@example.com",
+            password="test-password",
+            role=CustomUser.Role.STUDENT,
+            first_name="Drop",
+            last_name="Student",
+        )
+        self.student = StudentProfile.objects.create(
+            user=user,
+            programme=StudentProfile.Programme.MSC,
+            matric_number="DROP-001",
+            admission_year=2025,
+            status=StudentProfile.Status.ACTIVE,
+        )
+        lecturer_user = CustomUser.objects.create_user(
+            email="drop-lecturer@example.com",
+            password="test-password",
+            role=CustomUser.Role.LECTURER,
+            first_name="Drop",
+            last_name="Lecturer",
+        )
+        lecturer = LecturerProfile.objects.create(
+            user=lecturer_user,
+            staff_id="DROP-L-001",
+            status=LecturerProfile.Status.ACTIVE,
+        )
+        session = AcademicSession.objects.create(
+            name="2025/2026",
+            is_current=True,
+            department_fee="1000.00",
+            start_date=date(2025, 9, 1),
+            end_date=date(2026, 7, 31),
+        )
+        programme = Programme.objects.create(
+            name="Drop Test Programme",
+            programme_type=Programme.ProgrammeType.MSC,
+            duration_years=2,
+        )
+        course = Course.objects.create(
+            code="DROP801",
+            title="Protected Result Course",
+            credit_units=3,
+            semester=Course.Semester.FIRST,
+            programme=programme,
+        )
+        allocation = CourseAllocation.objects.create(
+            lecturer=lecturer,
+            course=course,
+            session=session,
+            semester=Course.Semester.FIRST,
+        )
+        self.enrollment = Enrollment.objects.create(
+            student=self.student,
+            allocation=allocation,
+            status=Enrollment.Status.APPROVED,
+        )
+        batch = SemesterResultBatch.objects.create(
+            session=session,
+            semester=Course.Semester.FIRST,
+            programme_type=Programme.ProgrammeType.MSC,
+        )
+        self.result = Result.objects.create(
+            enrollment=self.enrollment,
+            batch=batch,
+            score=85,
+        )
+        self.client.force_authenticate(user)
+        self.client.raise_request_exception = False
+
+    def test_enrollment_with_result_returns_conflict_and_remains_intact(self):
+        response = self.client.delete(
+            reverse(
+                "courses:enrollment_drop",
+                kwargs={"pk": self.enrollment.pk},
+            )
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(
+            response.data,
+            {"detail": "This course already has a result and can't be dropped."},
+        )
+        self.assertTrue(Enrollment.objects.filter(pk=self.enrollment.pk).exists())
+        self.assertTrue(Result.objects.filter(pk=self.result.pk).exists())
+
+
+class AdminEnrollmentApprovalTests(APITestCase):
+    def setUp(self):
+        self.admin = CustomUser.objects.create_user(
+            email="enrollment-admin@example.com",
+            password="test-password",
+            role=CustomUser.Role.ADMIN,
+        )
+        self.student_user = CustomUser.objects.create_user(
+            email="enrollment-student@example.com",
+            password="test-password",
+            role=CustomUser.Role.STUDENT,
+        )
+        student = StudentProfile.objects.create(
+            user=self.student_user,
+            programme=StudentProfile.Programme.MSC,
+            matric_number="ENR/TEST/001",
+            admission_year=2026,
+            status=StudentProfile.Status.ACTIVE,
+        )
+        lecturer_user = CustomUser.objects.create_user(
+            email="enrollment-lecturer@example.com",
+            password="test-password",
+            role=CustomUser.Role.LECTURER,
+        )
+        lecturer = LecturerProfile.objects.create(
+            user=lecturer_user,
+            staff_id="ENR-TEST-001",
+            status=LecturerProfile.Status.ACTIVE,
+        )
+        session = AcademicSession.objects.create(
+            name="2026/2027",
+            department_fee="1000.00",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 7, 31),
+        )
+        programme = Programme.objects.create(
+            name="Enrollment Test Programme",
+            programme_type=Programme.ProgrammeType.MSC,
+            duration_years=2,
+        )
+        course = Course.objects.create(
+            code="ENR801",
+            title="Enrollment Test Course",
+            credit_units=3,
+            semester=Course.Semester.FIRST,
+            programme=programme,
+        )
+        allocation = CourseAllocation.objects.create(
+            lecturer=lecturer,
+            course=course,
+            session=session,
+            semester=Course.Semester.FIRST,
+        )
+        self.enrollment = Enrollment.objects.create(student=student, allocation=allocation)
+        self.client.force_authenticate(user=self.admin)
+        self.url = reverse("courses:admin_approve_enrollment", args=[self.enrollment.pk])
+
+    def post_action(self, action):
+        return self.client.post(self.url, {"action": action}, format="json")
+
+    def notification_count(self):
+        return Notification.objects.filter(recipient=self.student_user).count()
+
+    def test_pending_enrollment_approval_sends_one_notification_and_cannot_repeat(self):
+        response = self.post_action("approve")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.enrollment.refresh_from_db()
+        self.assertEqual(self.enrollment.status, Enrollment.Status.APPROVED)
+        self.assertEqual(self.notification_count(), 1)
+
+        repeated_response = self.post_action("approve")
+
+        self.assertEqual(repeated_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.enrollment.refresh_from_db()
+        self.assertEqual(self.enrollment.status, Enrollment.Status.APPROVED)
+        self.assertEqual(self.notification_count(), 1)
+
+    def test_pending_enrollment_rejection_sends_one_notification(self):
+        response = self.post_action("reject")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.enrollment.refresh_from_db()
+        self.assertEqual(self.enrollment.status, Enrollment.Status.REJECTED)
+        self.assertEqual(self.notification_count(), 1)
+
+    def test_rejected_enrollment_cannot_be_approved_or_notified(self):
+        self.enrollment.status = Enrollment.Status.REJECTED
+        self.enrollment.save()
+
+        response = self.post_action("approve")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.enrollment.refresh_from_db()
+        self.assertEqual(self.enrollment.status, Enrollment.Status.REJECTED)
+        self.assertEqual(self.notification_count(), 0)
+
+    def test_approved_enrollment_cannot_be_rejected_or_notified_again(self):
+        self.enrollment.status = Enrollment.Status.APPROVED
+        self.enrollment.save()
+
+        response = self.post_action("reject")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.enrollment.refresh_from_db()
+        self.assertEqual(self.enrollment.status, Enrollment.Status.APPROVED)
+        self.assertEqual(self.notification_count(), 0)

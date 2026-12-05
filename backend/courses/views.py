@@ -563,24 +563,43 @@ class AdminApproveEnrollmentView(APIView):
     permission_classes = [IsAdmin]
 
     def post(self, request, pk):
-        try:
-            enrollment = Enrollment.objects.select_related("student__user").get(pk=pk)
-        except Enrollment.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
-
         action = request.data.get("action")
+        with transaction.atomic():
+            try:
+                enrollment = Enrollment.objects.select_for_update().get(pk=pk)
+            except Enrollment.DoesNotExist:
+                return Response({"detail": "Not found."}, status=404)
+
+            if action == "approve":
+                if enrollment.status != Enrollment.Status.PENDING:
+                    return Response(
+                        {"detail": "Only pending enrollments can be approved."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                enrollment.status = Enrollment.Status.APPROVED
+                enrollment.save()
+                recipient = enrollment.student.user
+                title = "Enrollment Approved"
+                message = (
+                    f"Your enrollment in {enrollment.allocation.course.title} has been approved."
+                )
+            elif action == "reject":
+                if enrollment.status != Enrollment.Status.PENDING:
+                    return Response(
+                        {"detail": "Only pending enrollments can be rejected."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                enrollment.status = Enrollment.Status.REJECTED
+                enrollment.save()
+                recipient = enrollment.student.user
+                title = "Enrollment Rejected"
+                message = (
+                    f"Your enrollment in {enrollment.allocation.course.title} was not approved."
+                )
+            else:
+                return Response({"detail": "Invalid action."}, status=400)
+
+        notify(recipient, title, message, "ENROLLMENT")
         if action == "approve":
-            enrollment.status = Enrollment.Status.APPROVED
-            enrollment.save()
-            notify(enrollment.student.user, "Enrollment Approved",
-                   f"Your enrollment in {enrollment.allocation.course.title} has been approved.",
-                   "ENROLLMENT")
             return Response({"detail": "Enrollment approved."})
-        elif action == "reject":
-            enrollment.status = Enrollment.Status.REJECTED
-            enrollment.save()
-            notify(enrollment.student.user, "Enrollment Rejected",
-                   f"Your enrollment in {enrollment.allocation.course.title} was not approved.",
-                   "ENROLLMENT")
-            return Response({"detail": "Enrollment rejected."})
-        return Response({"detail": "Invalid action."}, status=400)
+        return Response({"detail": "Enrollment rejected."})

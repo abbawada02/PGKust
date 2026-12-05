@@ -8,8 +8,9 @@ from django.urls import reverse
 from rest_framework import status
 from rest_framework.test import APITestCase
 
-from accounts.models import StudentProfile
+from accounts.models import CustomUser, StudentProfile
 from courses.models import AcademicSession
+from notifications.models import Notification
 from .models import FeePayment
 
 
@@ -108,3 +109,88 @@ class FeeCrashFixTests(APITestCase):
                     response.data["detail"],
                     "No active academic session",
                 )
+
+
+class AdminFeeApprovalTests(APITestCase):
+    def setUp(self):
+        self.admin = CustomUser.objects.create_user(
+            email="fee-admin@example.com",
+            password="test-password",
+            role=CustomUser.Role.ADMIN,
+        )
+        self.student_user = CustomUser.objects.create_user(
+            email="fee-student@example.com",
+            password="test-password",
+            role=CustomUser.Role.STUDENT,
+        )
+        self.student = StudentProfile.objects.create(
+            user=self.student_user,
+            programme=StudentProfile.Programme.MSC,
+            matric_number="FEE/TEST/001",
+            admission_year=2026,
+            status=StudentProfile.Status.ACTIVE,
+        )
+        self.fee = FeePayment.objects.create(
+            student=self.student,
+            academic_year="2026/2027",
+            amount="1000.00",
+            payment_method=FeePayment.PaymentMethod.MANUAL,
+        )
+        self.client.force_authenticate(user=self.admin)
+        self.url = reverse("fees:admin_approve_fee", args=[self.fee.pk])
+
+    def post_action(self, action, **data):
+        return self.client.post(self.url, {"action": action, **data}, format="json")
+
+    def notification_count(self):
+        return Notification.objects.filter(recipient=self.student_user).count()
+
+    def test_pending_fee_approval_sends_one_notification_and_cannot_repeat(self):
+        response = self.post_action("approve")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.fee.refresh_from_db()
+        self.assertEqual(self.fee.status, FeePayment.Status.APPROVED)
+        self.assertIsNotNone(self.fee.approved_at)
+        self.assertEqual(self.notification_count(), 1)
+
+        repeated_response = self.post_action("approve")
+
+        self.assertEqual(repeated_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.fee.refresh_from_db()
+        self.assertEqual(self.fee.status, FeePayment.Status.APPROVED)
+        self.assertEqual(self.notification_count(), 1)
+
+    def test_pending_fee_rejection_sends_one_notification(self):
+        response = self.post_action("reject", reason="Receipt is unclear")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.fee.refresh_from_db()
+        self.assertEqual(self.fee.status, FeePayment.Status.REJECTED)
+        self.assertEqual(self.fee.rejection_reason, "Receipt is unclear")
+        self.assertEqual(self.notification_count(), 1)
+
+    def test_rejected_fee_cannot_be_approved_or_notified(self):
+        self.fee.status = FeePayment.Status.REJECTED
+        self.fee.rejection_reason = "Previously rejected"
+        self.fee.save()
+
+        response = self.post_action("approve")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.fee.refresh_from_db()
+        self.assertEqual(self.fee.status, FeePayment.Status.REJECTED)
+        self.assertEqual(self.fee.rejection_reason, "Previously rejected")
+        self.assertEqual(self.notification_count(), 0)
+
+    def test_approved_fee_cannot_be_rejected_or_notified_again(self):
+        self.fee.status = FeePayment.Status.APPROVED
+        self.fee.save()
+
+        response = self.post_action("reject", reason="Should not apply")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.fee.refresh_from_db()
+        self.assertEqual(self.fee.status, FeePayment.Status.APPROVED)
+        self.assertEqual(self.fee.rejection_reason, "")
+        self.assertEqual(self.notification_count(), 0)

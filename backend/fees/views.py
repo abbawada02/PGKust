@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 from django.conf import settings
+from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
@@ -239,32 +240,45 @@ class AdminApproveFeeView(APIView):
     permission_classes = [IsAdmin]
 
     def post(self, request, pk):
-        try:
-            fee = FeePayment.objects.select_related("student__user").get(pk=pk)
-        except FeePayment.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
-
         action = request.data.get("action")
+        with transaction.atomic():
+            try:
+                fee = FeePayment.objects.select_for_update().get(pk=pk)
+            except FeePayment.DoesNotExist:
+                return Response({"detail": "Not found."}, status=404)
+
+            if action == "approve":
+                if fee.status != FeePayment.Status.PENDING:
+                    return Response({"detail": "Only pending fees can be approved."}, status=400)
+                fee.status = FeePayment.Status.APPROVED
+                fee.approved_at = timezone.now()
+                fee.save()
+                recipient = fee.student.user
+                title = "Fee Payment Approved"
+                message = f"Your {fee.academic_year} department fee has been approved."
+            elif action == "reject":
+                if fee.status != FeePayment.Status.PENDING:
+                    return Response({"detail": "Only pending fees can be rejected."}, status=400)
+                fee.status = FeePayment.Status.REJECTED
+                fee.rejection_reason = request.data.get("reason", "")
+                fee.save()
+                recipient = fee.student.user
+                title = "Fee Payment Rejected"
+                message = (
+                    f"Your fee payment for {fee.academic_year} was rejected: "
+                    f"{fee.rejection_reason}"
+                )
+            else:
+                return Response({"detail": "Invalid action."}, status=400)
+
         if action == "approve":
-            fee.status = FeePayment.Status.APPROVED
-            fee.approved_at = timezone.now()
-            fee.save()
             notify(
-                fee.student.user,
-                "Fee Payment Approved",
-                f"Your {fee.academic_year} department fee has been approved.",
+                recipient,
+                title,
+                message,
                 "FEE",
             )
             return Response({"detail": "Fee approved."})
-        elif action == "reject":
-            fee.status = FeePayment.Status.REJECTED
-            fee.rejection_reason = request.data.get("reason", "")
-            fee.save()
-            notify(
-                fee.student.user,
-                "Fee Payment Rejected",
-                f"Your fee payment for {fee.academic_year} was rejected: {fee.rejection_reason}",
-                "FEE",
-            )
-            return Response({"detail": "Fee rejected."})
-        return Response({"detail": "Invalid action."}, status=400)
+
+        notify(recipient, title, message, "FEE")
+        return Response({"detail": "Fee rejected."})
