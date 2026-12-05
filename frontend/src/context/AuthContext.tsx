@@ -3,6 +3,7 @@ import {
   type ReactNode,
 } from "react";
 import { login as apiLogin, logout as apiLogout, getMe } from "../api/auth";
+import { clearAuthTokens } from "../api/client";
 import type { AuthUser } from "../types";
 
 interface AuthContextValue {
@@ -11,6 +12,8 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<AuthUser>;
   logout: () => Promise<void>;
   loadUser: () => Promise<void>;
+  updateUser: (user: AuthUser) => void;
+  clearSession: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -25,7 +28,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data } = await getMe();
       setUser(data);
     } catch {
-      localStorage.clear();
+      clearAuthTokens();
       setUser(null);
     } finally {
       setLoading(false);
@@ -38,19 +41,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { data } = await apiLogin(email, password);
     localStorage.setItem("access", data.access);
     localStorage.setItem("refresh", data.refresh);
-    const me = await getMe();
-    setUser(me.data);
-    return me.data;
+    try {
+      const me = await getMe();
+      setUser(me.data);
+      return me.data;
+    } catch (error) {
+      clearAuthTokens();
+      setUser(null);
+      throw error;
+    }
   };
 
   const logout = async () => {
     try { await apiLogout(localStorage.getItem("refresh") ?? ""); } catch { /* noop */ }
+    clearAuthTokens();
+    setUser(null);
+  };
+
+  const updateUser = (updatedUser: AuthUser) => setUser(updatedUser);
+  const clearSession = () => {
     localStorage.clear();
     setUser(null);
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, loadUser }}>
+    <AuthContext.Provider value={{
+      user, loading, login, logout, loadUser, updateUser, clearSession,
+    }}>
       {children}
     </AuthContext.Provider>
   );

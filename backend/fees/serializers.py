@@ -5,7 +5,6 @@ from .models import FeePayment
 
 class FeePaymentSerializer(serializers.ModelSerializer):
     student_name = serializers.SerializerMethodField()
-    # Receipts are not publicly served; point at the authenticated download view.
     receipt_file = serializers.SerializerMethodField()
 
     class Meta:
@@ -23,6 +22,6 @@ class FeePaymentSerializer(serializers.ModelSerializer):
         return obj.student.user.get_full_name()
 
     def get_receipt_file(self, obj):
-        if not obj.receipt_file:
+        if not obj.receipt_file or not obj.receipt_file.name:
             return None
-        return reverse("fees:receipt_download", args=[obj.pk])
+        return reverse("fees:receipt_download", kwargs={"pk": obj.pk})

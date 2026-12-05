@@ -1,19 +1,9 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
-import { getMyEnrollments, getMaterials, downloadMaterial } from "../../api/courses";
+import { dropEnrollment, getMaterials, getMyEnrollments } from "../../api/courses";
 import LoadingSpinner from "../../components/LoadingSpinner";
-import type { Enrollment, CourseMaterial } from "../../types";
-
-function fileIcon(filename: string) {
-  const ext = filename.split(".").pop()?.toLowerCase();
-  if (ext === "pdf") return "📄";
-  if (["ppt", "pptx"].includes(ext ?? "")) return "📊";
-  if (["doc", "docx"].includes(ext ?? "")) return "📝";
-  if (["xls", "xlsx"].includes(ext ?? "")) return "📈";
-  if (["zip", "rar"].includes(ext ?? "")) return "🗜️";
-  return "📎";
-}
+import type { CourseMaterial, Enrollment } from "../../types";
 
 function StatusBadge({ status }: { status: Enrollment["status"] }) {
   const map = {
@@ -24,56 +14,82 @@ function StatusBadge({ status }: { status: Enrollment["status"] }) {
   return <span className={`badge bg-${map[status]}`}>{status}</span>;
 }
 
+function fileIcon(filename: string) {
+  const extension = filename.split(".").pop()?.toLowerCase();
+  if (extension === "pdf") return "📄";
+  if (["ppt", "pptx"].includes(extension ?? "")) return "📊";
+  if (["doc", "docx"].includes(extension ?? "")) return "📝";
+  if (["xls", "xlsx"].includes(extension ?? "")) return "📈";
+  if (["zip", "rar"].includes(extension ?? "")) return "🗜️";
+  return "📎";
+}
+
 function CourseMaterialsRow({ allocationId }: { allocationId: number }) {
   const [materials, setMaterials] = useState<CourseMaterial[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
+    let active = true;
     getMaterials(allocationId)
-      .then(({ data }) => setMaterials(data))
+      .then(({ data }) => {
+        if (active) setMaterials(data);
+      })
       .catch((err: unknown) => {
         const detail = isAxiosError<{ detail?: string }>(err)
           ? err.response?.data?.detail
           : undefined;
-        setError(detail ?? "Failed to load materials.");
+        if (active) setError(detail ?? "Failed to load materials.");
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, [allocationId]);
 
-  if (loading) return (
-    <div className="p-3 text-muted small">
-      <span className="spinner-border spinner-border-sm me-2" />Loading materials…
-    </div>
-  );
+  if (loading) {
+    return <div className="p-3 text-muted small">Loading materials…</div>;
+  }
   if (error) return <div className="p-3 text-danger small">{error}</div>;
-  if (materials.length === 0) return (
-    <div className="p-3 text-muted small">No materials uploaded by the lecturer yet.</div>
-  );
+  if (materials.length === 0) {
+    return <div className="p-3 text-muted small">No materials uploaded by the lecturer yet.</div>;
+  }
 
   return (
     <ul className="list-group list-group-flush">
-      {materials.map((m) => (
+      {materials.map((material) => (
         <li
-          key={m.id}
+          key={material.id}
           className="list-group-item d-flex justify-content-between align-items-center py-2 ps-4"
         >
           <div>
-            <span className="me-2">{fileIcon(m.file)}</span>
-            <span>{m.title}</span>
+            <span className="me-2">{fileIcon(material.file)}</span>
+            <span>{material.title}</span>
+            {material.description && (
+              <div className="text-muted small ms-4" style={{ whiteSpace: "pre-wrap" }}>
+                {material.description}
+              </div>
+            )}
             <span className="text-muted small ms-2">
-              {new Date(m.uploaded_at).toLocaleDateString("en-GB", {
-                day: "numeric", month: "short", year: "numeric",
+              {new Date(material.uploaded_at).toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
               })}
             </span>
           </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-primary"
-            onClick={() => { downloadMaterial(m).catch(() => alert("Download failed.")); }}
-          >
-            Download
-          </button>
+          {material.file_available ? (
+            <a
+              href={material.file}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn btn-sm btn-outline-primary"
+            >
+              Download
+            </a>
+          ) : (
+            <span className="text-danger small">File unavailable</span>
+          )}
         </li>
       ))}
     </ul>
@@ -83,77 +99,123 @@ function CourseMaterialsRow({ allocationId }: { allocationId: number }) {
 export default function StudentCoursesPage() {
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [droppingId, setDroppingId] = useState<number | null>(null);
+  const [actionMessage, setActionMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
   useEffect(() => {
+    let active = true;
     getMyEnrollments()
-      .then(({ data }) => setEnrollments(data))
-      .finally(() => setLoading(false));
+      .then(({ data }) => {
+        if (active) setEnrollments(data);
+      })
+      .catch(() => {
+        if (active) setError("Failed to load your courses. Please try again.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => { active = false; };
   }, []);
+
+  const handleDrop = async (enrollment: Enrollment) => {
+    if (!window.confirm(`Drop ${enrollment.course_code} — ${enrollment.course_title}?`)) return;
+    setDroppingId(enrollment.id);
+    setActionMessage(null);
+    try {
+      await dropEnrollment(enrollment.id);
+      setEnrollments((current) => current.filter((item) => item.id !== enrollment.id));
+      setActionMessage({ type: "success", text: `${enrollment.course_code} enrollment dropped.` });
+      if (expandedId === enrollment.allocation) setExpandedId(null);
+    } catch (err: unknown) {
+      const detail = isAxiosError<{ detail?: string }>(err)
+        ? err.response?.data?.detail
+        : undefined;
+      setActionMessage({
+        type: "error",
+        text: detail ?? "Could not drop this enrollment. Please try again.",
+      });
+    } finally {
+      setDroppingId(null);
+    }
+  };
 
   if (loading) return <LoadingSpinner />;
 
-  const approved = enrollments.filter((e) => e.status === "APPROVED");
-  const others = enrollments.filter((e) => e.status !== "APPROVED");
-
-  function toggleMaterials(allocationId: number) {
-    setExpandedId((prev) => (prev === allocationId ? null : allocationId));
-  }
+  const approved = enrollments.filter((enrollment) => enrollment.status === "APPROVED");
+  const others = enrollments.filter((enrollment) => enrollment.status !== "APPROVED");
 
   return (
     <div className="container py-4">
       <div className="d-flex justify-content-between align-items-center mb-4">
         <div>
-          <h4 className="fw-bold mb-0">My Courses</h4>
-          <p className="text-muted small mb-0">
+          <h4 className="fw-bold mb-0 text-white">My Courses</h4>
+          <p className="text-white small mb-0">
             {approved.length} approved &middot; {others.length} pending / rejected
           </p>
         </div>
-        <Link to="/student/dashboard" className="btn btn-outline-secondary btn-sm">← Dashboard</Link>
+        <Link to="/student/dashboard" className="btn btn-outline-light btn-sm">← Dashboard</Link>
       </div>
 
-      {enrollments.length === 0 ? (
+      {error && <div className="alert alert-danger">{error}</div>}
+      {actionMessage && (
+        <div className={`alert alert-${actionMessage.type === "success" ? "success" : "danger"}`}>
+          {actionMessage.text}
+        </div>
+      )}
+      {!error && enrollments.length === 0 ? (
         <div className="alert alert-info">
-          You are not enrolled in any courses yet. Contact the admin to get enrolled.
+          You are not enrolled in any courses yet. Browse the available courses to request enrollment.
+          <Link className="alert-link ms-1" to="/student/enroll">Enroll now</Link>
         </div>
       ) : (
         <>
           {approved.length > 0 && (
             <div className="card border-0 shadow-sm mb-4">
               <div className="card-header bg-white fw-semibold">
-                Enrolled Courses
-                <span className="badge bg-success ms-2">{approved.length}</span>
+                Enrolled Courses <span className="badge bg-success ms-2">{approved.length}</span>
               </div>
               <div className="list-group list-group-flush">
-                {approved.map((e) => (
-                  <div key={e.id}>
-                    <div className="list-group-item">
-                      <div className="d-flex justify-content-between align-items-start">
-                        <div>
-                          <span className="fw-semibold me-2">
-                            <code>{e.course_code}</code>
-                          </span>
-                          {e.course_title}
-                          <div className="text-muted small mt-1">
-                            {e.credit_units} CU &middot; Lecturer: {e.lecturer_name}
-                          </div>
+                {approved.map((enrollment) => (
+                  <div key={enrollment.id}>
+                    <div className="list-group-item d-flex justify-content-between align-items-start gap-3">
+                      <div>
+                        <span className="fw-semibold me-2"><code>{enrollment.course_code}</code></span>
+                        {enrollment.course_title}
+                        <div className="text-muted small mt-1">
+                          {enrollment.credit_units} CU &middot; Lecturer: {enrollment.lecturer_name}
                         </div>
-                        <div className="d-flex align-items-center gap-2">
-                          <StatusBadge status={e.status} />
-                          <button
-                            type="button"
-                            className="btn btn-sm btn-outline-secondary"
-                            onClick={() => toggleMaterials(e.allocation)}
-                          >
-                            {expandedId === e.allocation ? "Hide Materials ▲" : "Materials ▼"}
-                          </button>
-                        </div>
+                      </div>
+                      <div className="d-flex align-items-center gap-2 flex-wrap justify-content-end">
+                        <StatusBadge status={enrollment.status} />
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-secondary"
+                          aria-expanded={expandedId === enrollment.allocation}
+                          onClick={() => setExpandedId((current) =>
+                            current === enrollment.allocation ? null : enrollment.allocation)}
+                        >
+                          {expandedId === enrollment.allocation ? "Hide Materials" : "Materials"}
+                        </button>
+                        <Link
+                          to={`/student/materials/${enrollment.allocation}`}
+                          className="btn btn-sm btn-outline-primary"
+                        >
+                          Open Materials
+                        </Link>
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-outline-danger"
+                          disabled={droppingId === enrollment.id}
+                          onClick={() => void handleDrop(enrollment)}
+                        >
+                          {droppingId === enrollment.id ? "Dropping…" : "Drop"}
+                        </button>
                       </div>
                     </div>
-                    {expandedId === e.allocation && (
-                      <div className="bg-light border-bottom">
-                        <CourseMaterialsRow allocationId={e.allocation} />
-                      </div>
+                    {expandedId === enrollment.allocation && (
+                      <CourseMaterialsRow allocationId={enrollment.allocation} />
                     )}
                   </div>
                 ))}
@@ -178,13 +240,13 @@ export default function StudentCoursesPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {others.map((e) => (
-                      <tr key={e.id}>
-                        <td><code>{e.course_code}</code></td>
-                        <td>{e.course_title}</td>
-                        <td>{e.credit_units}</td>
-                        <td>{e.lecturer_name}</td>
-                        <td><StatusBadge status={e.status} /></td>
+                    {others.map((enrollment) => (
+                      <tr key={enrollment.id}>
+                        <td><code>{enrollment.course_code}</code></td>
+                        <td>{enrollment.course_title}</td>
+                        <td>{enrollment.credit_units}</td>
+                        <td>{enrollment.lecturer_name}</td>
+                        <td><StatusBadge status={enrollment.status} /></td>
                       </tr>
                     ))}
                   </tbody>

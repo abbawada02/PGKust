@@ -1,7 +1,11 @@
 import api from "./client";
 import type { FeePayment } from "../types";
 
-export const getFeeStatus = () => api.get<FeePayment | { academic_year: string; status: string }>("/fees/status/");
+export type FeeStatusResponse =
+  | FeePayment
+  | { academic_year: string | null; status: string };
+
+export const getFeeStatus = () => api.get<FeeStatusResponse>("/fees/status/");
 export const payManual = (formData: FormData) =>
   api.post<FeePayment>("/fees/pay/manual/", formData, {
     headers: { "Content-Type": "multipart/form-data" },
