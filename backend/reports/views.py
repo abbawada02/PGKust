@@ -40,19 +40,65 @@ class APRCreateView(APIView):
         if not profile.is_phd:
             return Response({"detail": "Only PhD students can submit APRs."}, status=403)
 
-        try:
-            session = AcademicSession.objects.get(is_current=True)
-        except AcademicSession.DoesNotExist:
+        current_session = AcademicSession.objects.filter(
+            is_current=True
+        ).order_by("-start_date", "-pk").first()
+        if current_session is None:
             return Response({"detail": "No active academic session."}, status=400)
+
+        previous_session = AcademicSession.objects.filter(
+            start_date__lt=current_session.start_date
+        ).order_by("-start_date", "-pk").first()
+        data = request.data.copy()
+        if "session" in data:
+            session_id = data.get("session")
+            if isinstance(session_id, bool) or not isinstance(session_id, (int, str)):
+                return Response({"detail": "Invalid academic session."}, status=400)
+            try:
+                session_id = int(session_id)
+            except (TypeError, ValueError, OverflowError):
+                return Response({"detail": "Invalid academic session."}, status=400)
+
+            if session_id == current_session.pk:
+                session = current_session
+            elif previous_session is not None and session_id == previous_session.pk:
+                session = previous_session
+            else:
+                return Response(
+                    {"detail": "APR can only be created for the current or immediately preceding academic session."},
+                    status=400,
+                )
+        else:
+            session = current_session
+
+        if session.start_date.year < profile.admission_year:
+            return Response(
+                {"detail": "APR session cannot be earlier than the student's admission year."},
+                status=400,
+            )
+
+        year_of_study = session.start_date.year - profile.admission_year + 1
+        if "year_of_study" in data:
+            supplied_year = data.get("year_of_study")
+            if isinstance(supplied_year, bool) or not isinstance(supplied_year, (int, str)):
+                return Response({"detail": "Invalid year of study."}, status=400)
+            try:
+                supplied_year = int(supplied_year)
+            except (TypeError, ValueError, OverflowError):
+                return Response({"detail": "Invalid year of study."}, status=400)
+            if supplied_year != year_of_study:
+                return Response(
+                    {"detail": "Year of study does not match the selected academic session."},
+                    status=400,
+                )
 
         if AnnualProgressReport.objects.filter(student=profile, session=session).exists():
             return Response({"detail": "APR already exists for this session."}, status=400)
 
-        data = request.data.copy()
         apr = AnnualProgressReport.objects.create(
             student=profile,
             session=session,
-            year_of_study=data.get("year_of_study", 1),
+            year_of_study=year_of_study,
             research_progress=data.get("research_progress", ""),
             training_activities=data.get("training_activities", ""),
             publications=data.get("publications", ""),

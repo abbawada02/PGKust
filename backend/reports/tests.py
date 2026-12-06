@@ -669,3 +669,127 @@ class TranscriptViewTests(APITestCase):
         self.assertIn(self.course.code, rendered)
         self.assertIn(self.course.title, rendered)
         self.assertIn("5.00", rendered)
+
+
+class APRSessionSelectionTests(APITestCase):
+    def setUp(self):
+        self.before_admission_session = AcademicSession.objects.create(
+            name="2021/2022",
+            department_fee="1000.00",
+            start_date=date(2021, 9, 1),
+            end_date=date(2022, 7, 31),
+        )
+        self.older_session = AcademicSession.objects.create(
+            name="2023/2024",
+            department_fee="1000.00",
+            start_date=date(2023, 9, 1),
+            end_date=date(2024, 7, 31),
+        )
+        self.previous_session = AcademicSession.objects.create(
+            name="2024/2025",
+            department_fee="1000.00",
+            start_date=date(2024, 9, 1),
+            end_date=date(2025, 7, 31),
+        )
+        self.current_session = AcademicSession.objects.create(
+            name="2025/2026",
+            department_fee="1000.00",
+            start_date=date(2025, 9, 1),
+            end_date=date(2026, 7, 31),
+            is_current=True,
+        )
+        self.student_user = CustomUser.objects.create_user(
+            email="apr-session-student@example.com",
+            password="test-password",
+            role=CustomUser.Role.STUDENT,
+        )
+        self.student = StudentProfile.objects.create(
+            user=self.student_user,
+            programme=StudentProfile.Programme.PHD,
+            matric_number="APR-SESSION-PHD-001",
+            admission_year=2023,
+            status=StudentProfile.Status.ACTIVE,
+        )
+        self.client.force_authenticate(self.student_user)
+        self.create_url = reverse("reports:apr_create")
+
+    def _post_apr(self, session=None, **extra_fields):
+        data = {
+            "research_progress": "Research progress.",
+            "training_activities": "Research seminar.",
+            "next_year_plan": "Continue research.",
+        }
+        if session is not None:
+            data["session"] = session.pk
+        data.update(extra_fields)
+        return self.client.post(self.create_url, data, format="json")
+
+    def test_student_can_create_apr_for_immediately_preceding_session(self):
+        response = self._post_apr(self.previous_session)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        apr = AnnualProgressReport.objects.get(student=self.student)
+        self.assertEqual(apr.session, self.previous_session)
+        self.assertEqual(apr.year_of_study, 2)
+
+    def test_student_can_create_apr_for_current_session(self):
+        response = self._post_apr(self.current_session)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        apr = AnnualProgressReport.objects.get(student=self.student)
+        self.assertEqual(apr.session, self.current_session)
+
+    def test_year_of_study_is_calculated_from_admission_year(self):
+        response = self._post_apr(self.current_session)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        apr = AnnualProgressReport.objects.get(student=self.student)
+        self.assertEqual(apr.year_of_study, 3)
+
+    def test_incorrect_client_supplied_year_of_study_is_rejected(self):
+        response = self._post_apr(self.current_session, year_of_study=1)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertFalse(AnnualProgressReport.objects.filter(student=self.student).exists())
+
+    def test_session_older_than_immediately_preceding_session_is_rejected(self):
+        response = self._post_apr(self.older_session)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertFalse(AnnualProgressReport.objects.filter(student=self.student).exists())
+
+    def test_session_before_student_admission_year_is_rejected(self):
+        response = self._post_apr(self.before_admission_session)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, response.data)
+        self.assertFalse(AnnualProgressReport.objects.filter(student=self.student).exists())
+
+    def test_duplicate_apr_for_selected_session_is_rejected(self):
+        first_response = self._post_apr(self.previous_session)
+        self.assertEqual(
+            first_response.status_code,
+            status.HTTP_201_CREATED,
+            first_response.data,
+        )
+
+        duplicate_response = self._post_apr(self.previous_session)
+
+        self.assertEqual(
+            duplicate_response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+            duplicate_response.data,
+        )
+        self.assertEqual(
+            AnnualProgressReport.objects.filter(
+                student=self.student,
+                session=self.previous_session,
+            ).count(),
+            1,
+        )
+
+    def test_omitting_session_defaults_to_current_session(self):
+        response = self._post_apr()
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        apr = AnnualProgressReport.objects.get(student=self.student)
+        self.assertEqual(apr.session, self.current_session)
