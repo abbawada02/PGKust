@@ -751,6 +751,22 @@ class GradingEngineBoundaryTests(TestCase):
 			with self.subTest(cgpa=cgpa):
 				self.assertEqual(GradingEngine.classify(cgpa), expected_class)
 
+	def test_fractional_course_score_boundaries(self):
+		cases = [
+			(69.5, "B", 4),
+			(69.99, "B", 4),
+			(59.5, "C", 3),
+			(44.5, "E", 1),
+			(39.5, "F", 0),
+		]
+		for score, expected_grade, expected_gp in cases:
+			with self.subTest(score=score):
+				self.assertEqual(GradingEngine.get_grade(score), expected_grade)
+				self.assertEqual(GradingEngine.get_grade_point(score), expected_gp)
+
+	def test_fractional_cgpa_classification_boundary(self):
+		self.assertEqual(GradingEngine.classify(Decimal("4.495")), "Second Class Upper")
+
 	def test_gpa_and_cgpa_credit_weighting(self):
 		# Course 1: 3 units, Score 42 -> E -> 1 gp (QP = 3)
 		# Course 2: 2 units, Score 75 -> A -> 5 gp (QP = 10)
