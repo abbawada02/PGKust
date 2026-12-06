@@ -11,20 +11,20 @@ class GradingEngine:
     as mandated for Nigerian universities including ADUST.
 
     Grade Scale:
-        A  (70-100) = 5 grade points
-        B  (60-69)  = 4 grade points
-        C  (50-59)  = 3 grade points
-        D  (45-49)  = 2 grade points
-        E  (40-44)  = 1 grade point
-        F  (0-39)   = 0 grade points
+        A  (>=70) = 5 grade points
+        B  (>=60) = 4 grade points
+        C  (>=50) = 3 grade points
+        D  (>=45) = 2 grade points
+        E  (>=40) = 1 grade point
+        F  (<40)  = 0 grade points
 
     CGPA Classification:
-        4.50 - 5.00 = First Class
-        3.50 - 4.49 = Second Class Upper
-        2.40 - 3.49 = Second Class Lower
-        1.50 - 2.39 = Third Class
-        1.00 - 1.49 = Pass
-        < 1.00      = Fail
+        >= 4.50 = First Class
+        >= 3.50 = Second Class Upper
+        >= 2.40 = Second Class Lower
+        >= 1.50 = Third Class
+        >= 1.00 = Pass
+        < 1.00  = Fail
     """
 
     GRADE_SCALE = [
@@ -50,16 +50,22 @@ class GradingEngine:
     @classmethod
     def get_grade(cls, score: float) -> str:
         """Return the letter grade for a given numeric score."""
-        for grade, low, high, _ in cls.GRADE_SCALE:
-            if low <= score <= high:
+        max_score = max(high for _, _, high, _ in cls.GRADE_SCALE)
+        if score < 0 or score > max_score:
+            return 'F'
+        for grade, low, _, _ in cls.GRADE_SCALE:
+            if score >= low:
                 return grade
         return 'F'
 
     @classmethod
     def get_grade_point(cls, score: float) -> int:
         """Return the grade point (0-5) for a given numeric score."""
-        for _, low, high, gp in cls.GRADE_SCALE:
-            if low <= score <= high:
+        max_score = max(high for _, _, high, _ in cls.GRADE_SCALE)
+        if score < 0 or score > max_score:
+            return 0
+        for _, low, _, gp in cls.GRADE_SCALE:
+            if score >= low:
                 return gp
         return 0
 
@@ -101,8 +107,13 @@ class GradingEngine:
     def classify(cls, cgpa: Decimal) -> str:
         """Return the award classification string for a given CGPA."""
         cgpa = Decimal(str(cgpa))
-        for label, low, high in cls.CLASSIFICATION_SCALE:
-            if low <= cgpa <= high:
+        if not cgpa.is_finite():
+            return 'Fail'
+        max_cgpa = max(high for _, _, high in cls.CLASSIFICATION_SCALE)
+        if cgpa < 0 or cgpa > max_cgpa:
+            return 'Fail'
+        for label, low, _ in cls.CLASSIFICATION_SCALE:
+            if cgpa >= low:
                 return label
         return 'Fail'
 
