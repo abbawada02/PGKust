@@ -96,6 +96,22 @@ class CourseAllocationSerializer(serializers.ModelSerializer):
             semester=obj.semester,
             programme_type=obj.course.programme.programme_type,
         ).values_list("status", flat=True).first()
+    def validate(self, data):
+        course = data.get("course", getattr(self.instance, "course", None))
+        lecturer = data.get("lecturer", getattr(self.instance, "lecturer", None))
+        semester = data.get("semester", getattr(self.instance, "semester", None))
+
+        if course and semester != course.semester:
+            raise serializers.ValidationError({
+                "semester": "Allocation semester must match the course semester."
+            })
+
+        if lecturer and lecturer.status != "ACTIVE":
+            raise serializers.ValidationError({
+                "lecturer": "Only active lecturers can be assigned to courses."
+            })
+
+        return data
 
 
 class AvailableAllocationSerializer(serializers.ModelSerializer):

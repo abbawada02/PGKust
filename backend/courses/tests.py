@@ -156,6 +156,106 @@ class TimetableAPITests(TestCase):
             status.HTTP_403_FORBIDDEN,
         )
 
+    def test_overlapping_classes_for_same_programme_and_semester_are_rejected(self):
+        self.client.force_authenticate(self.admin)
+
+        first = self.client.post("/api/courses/admin/timetable/", {
+            "allocation": self.allocation.id,
+            "day": "WED",
+            "start_time": "09:00",
+            "end_time": "11:00",
+            "venue": "Room 1",
+        })
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+
+        second = self.client.post("/api/courses/admin/timetable/", {
+            "allocation": self.other_allocation.id,
+            "day": "WED",
+            "start_time": "10:00",
+            "end_time": "12:00",
+            "venue": "Room 2",
+        })
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_overlapping_classes_for_same_lecturer_are_rejected(self):
+        self.client.force_authenticate(self.admin)
+
+        first = self.client.post("/api/courses/admin/timetable/", {
+            "allocation": self.allocation.id,
+            "day": "THU",
+            "start_time": "09:00",
+            "end_time": "11:00",
+            "venue": "Room 1",
+        })
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+
+        another_programme = Programme.objects.create(
+            name="Information Technology",
+            programme_type="MSC",
+            duration_years=2,
+        )
+        another_course = Course.objects.create(
+            code="ICT701",
+            title="Information Systems",
+            credit_units=3,
+            semester="FIRST",
+            programme=another_programme,
+        )
+        another_allocation = CourseAllocation.objects.create(
+            lecturer=self.lecturer,
+            course=another_course,
+            session=self.session,
+            semester="FIRST",
+        )
+
+        second = self.client.post("/api/courses/admin/timetable/", {
+            "allocation": another_allocation.id,
+            "day": "THU",
+            "start_time": "10:00",
+            "end_time": "12:00",
+            "venue": "Room 2",
+        })
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_different_programmes_and_lecturers_can_use_different_venues_at_same_time(self):
+        self.client.force_authenticate(self.admin)
+
+        first = self.client.post("/api/courses/admin/timetable/", {
+            "allocation": self.allocation.id,
+            "day": "FRI",
+            "start_time": "09:00",
+            "end_time": "11:00",
+            "venue": "Room 1",
+        })
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+
+        another_programme = Programme.objects.create(
+            name="Information Technology",
+            programme_type="MSC",
+            duration_years=2,
+        )
+        another_course = Course.objects.create(
+            code="ICT702",
+            title="Network Systems",
+            credit_units=3,
+            semester="FIRST",
+            programme=another_programme,
+        )
+        another_allocation = CourseAllocation.objects.create(
+            lecturer=self.other_lecturer,
+            course=another_course,
+            session=self.session,
+            semester="FIRST",
+        )
+
+        second = self.client.post("/api/courses/admin/timetable/", {
+            "allocation": another_allocation.id,
+            "day": "FRI",
+            "start_time": "09:00",
+            "end_time": "11:00",
+            "venue": "Room 2",
+        })
+        self.assertEqual(second.status_code, status.HTTP_201_CREATED)
 
 class EnrollmentRulesAPITests(TestCase):
     def setUp(self):
@@ -1472,3 +1572,89 @@ class AdminEnrollmentApprovalTests(APITestCase):
         self.enrollment.refresh_from_db()
         self.assertEqual(self.enrollment.status, Enrollment.Status.APPROVED)
         self.assertEqual(self.notification_count(), 0)
+
+class CourseAllocationValidationAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.session = AcademicSession.objects.create(
+            name="2025/2026",
+            is_current=True,
+            department_fee="1000.00",
+            start_date=date(2025, 10, 1),
+            end_date=date(2026, 7, 31),
+        )
+        self.programme = Programme.objects.create(
+            name="Computer Science",
+            programme_type="MSC",
+            duration_years=2,
+        )
+        self.course = Course.objects.create(
+            code="VAL701",
+            title="Validation Course",
+            credit_units=3,
+            semester="FIRST",
+            programme=self.programme,
+        )
+        self.admin = CustomUser.objects.create_user(
+            email="allocation-admin@example.com",
+            password="test-password",
+            role="ADMIN",
+        )
+        self.lecturer_user = CustomUser.objects.create_user(
+            email="allocation-lecturer@example.com",
+            password="test-password",
+            role="LECTURER",
+        )
+        self.lecturer = LecturerProfile.objects.create(
+            user=self.lecturer_user,
+            staff_id="VAL-L001",
+            status=LecturerProfile.Status.ACTIVE,
+        )
+        self.client.force_authenticate(self.admin)
+
+    def _allocate(self, lecturer=None, semester="FIRST"):
+        return self.client.post(
+            "/api/courses/admin/allocate/",
+            {
+                "course": self.course.pk,
+                "lecturer": (lecturer or self.lecturer).pk,
+                "session": self.session.pk,
+                "semester": semester,
+            },
+            format="json",
+        )
+
+    def test_allocation_rejects_semester_different_from_course(self):
+        response = self._allocate(semester="SECOND")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            CourseAllocation.objects.filter(course=self.course).exists()
+        )
+
+    def test_allocation_rejects_inactive_lecturer(self):
+        inactive_user = CustomUser.objects.create_user(
+            email="inactive-lecturer@example.com",
+            password="test-password",
+            role="LECTURER",
+        )
+        inactive_lecturer = LecturerProfile.objects.create(
+            user=inactive_user,
+            staff_id="VAL-L002",
+            status=LecturerProfile.Status.PENDING,
+        )
+        response = self._allocate(lecturer=inactive_lecturer)
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            CourseAllocation.objects.filter(course=self.course).exists()
+        )
+
+    def test_allocation_accepts_active_lecturer_with_matching_semester(self):
+        response = self._allocate()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(
+            CourseAllocation.objects.filter(
+                course=self.course,
+                lecturer=self.lecturer,
+                semester="FIRST",
+            ).exists()
+        )

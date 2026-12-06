@@ -106,19 +106,34 @@ class Timetable(models.Model):
 
     def clean(self):
         from django.core.exceptions import ValidationError
+
         if self.start_time and self.end_time and self.start_time >= self.end_time:
             raise ValidationError('Start time must be before end time.')
+
         clashes = Timetable.objects.filter(
             allocation__session=self.allocation.session,
             allocation__semester=self.allocation.semester,
             day=self.day,
-            venue=self.venue,
             start_time__lt=self.end_time,
             end_time__gt=self.start_time,
         ).exclude(pk=self.pk)
-        if clashes.exists():
-            raise ValidationError(f'Timetable clash: {self.venue} is already booked at this time.')
 
+        if clashes.filter(venue=self.venue).exists():
+            raise ValidationError(
+                f'Timetable clash: {self.venue} is already booked at this time.'
+            )
+
+        if clashes.filter(allocation__lecturer=self.allocation.lecturer).exists():
+            raise ValidationError(
+                'Timetable clash: This lecturer already has a class at this time.'
+            )
+
+        if clashes.filter(
+            allocation__course__programme=self.allocation.course.programme
+        ).exists():
+            raise ValidationError(
+                'Timetable clash: This programme already has a class at this time.'
+            )
 
 class Enrollment(models.Model):
     class Status(models.TextChoices):
