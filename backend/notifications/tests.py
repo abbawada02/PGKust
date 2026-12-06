@@ -145,6 +145,16 @@ class NotificationAPITests(TestCase):
 
         self.assertEqual(missing_response.status_code, status.HTTP_404_NOT_FOUND)
         self.assertEqual(other_users_response.status_code, status.HTTP_404_NOT_FOUND)
+        for response in (missing_response, other_users_response):
+            with self.subTest(response=response):
+                self.assertEqual(
+                    response.json(),
+                    {
+                        "success": False,
+                        "status_code": status.HTTP_404_NOT_FOUND,
+                        "errors": {"detail": "Not found."},
+                    },
+                )
         another_users_notification.refresh_from_db()
         self.assertFalse(another_users_notification.is_read)
 
@@ -191,6 +201,10 @@ class NotificationAPITests(TestCase):
                     response.status_code,
                     (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
                 )
+                error = response.json()
+                self.assertEqual(error["success"], False)
+                self.assertEqual(error["status_code"], response.status_code)
+                self.assertIn("detail", error["errors"])
         notification.refresh_from_db()
         self.assertFalse(notification.is_read)
 

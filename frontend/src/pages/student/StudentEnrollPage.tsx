@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errors";
 import { getAvailableAllocations, enroll } from "../../api/courses";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
@@ -52,8 +53,7 @@ export default function StudentEnrollPage() {
       setSuccess("Enrollment request submitted. Await admin approval.");
       await load();
     } catch (err) {
-      const detail = (err as { response?: { data?: { detail?: string } } }).response?.data?.detail;
-      setError(detail ?? "Enrollment failed. Please try again.");
+      setError(getApiErrorMessage(err, "Enrollment failed. Please try again."));
     } finally {
       setEnrollingId(null);
     }

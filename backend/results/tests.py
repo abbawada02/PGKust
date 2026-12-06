@@ -462,6 +462,11 @@ class ResultWorkflowTests(TestCase):
 
 		response = self.approve()
 		self.assertEqual(response.status_code, 400)
+		error = response.json()
+		self.assertEqual(error["success"], False)
+		self.assertEqual(error["status_code"], 400)
+		self.assertIn("outstanding_courses", error["errors"])
+		self.assertIn("progress", error["errors"])
 		progress = next(
 			course for course in response.data["progress"]["courses"]
 			if course["allocation"] == self.allocations[0].id

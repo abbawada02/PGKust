@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
-import { isAxiosError } from "axios";
 import { getFeeStatus, payManual } from "../../api/fees";
+import { getApiErrorMessage } from "../../api/errors";
 import type { FeeStatusResponse } from "../../api/fees";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
@@ -60,12 +60,7 @@ export default function StudentFeesPage() {
       setReceipt(null);
       await load();
     } catch (err) {
-      if (isAxiosError(err)) {
-        const data = err.response?.data as { detail?: string } | undefined;
-        setError(data?.detail ?? "Failed to submit payment.");
-      } else {
-        setError("Failed to submit payment.");
-      }
+      setError(getApiErrorMessage(err, "Failed to submit payment."));
     } finally {
       setSubmitting(false);
     }

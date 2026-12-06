@@ -1,30 +1,18 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 import { isAxiosError } from "axios";
+import { getApiErrorMessage } from "../../api/errors";
 import { deleteMaterial, getMyAllocations, getMaterials, uploadMaterial } from "../../api/courses";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseAllocation, CourseMaterial } from "../../types";
 
 function requestFailureMessage(error: unknown, fallback: string) {
-  if (isAxiosError<{ detail?: unknown; errors?: unknown }>(error)) {
-    const response = error.response?.data;
-    const detail = response?.detail ?? response?.errors;
-    if (typeof detail === "string") return detail;
-    if (detail && typeof detail === "object") {
-      const messages = Object.values(detail).flatMap((value) =>
-        Array.isArray(value) ? value : [value],
-      );
-      const message = messages.find((value): value is string => typeof value === "string");
-      if (message) return message;
-    }
-    if (error.response) {
-      return `Request failed with HTTP ${error.response.status}. Check the server logs for details.`;
-    }
+  if (isAxiosError(error) && !error.response) {
     if (error.request) {
       return "No response received from the server. Check that the backend is running and try again.";
     }
   }
-  return fallback;
+  return getApiErrorMessage(error, fallback);
 }
 
 function fileIcon(filename: string) {
@@ -105,8 +93,9 @@ export default function LecturerMaterialsPage() {
       setMaterials((previous) => previous.filter((item) => item.id !== material.id));
       setDeleteSuccess("Material deleted successfully.");
     } catch (err: unknown) {
-      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined;
-      setDeleteError(detail ?? "Could not delete this material. Please try again.");
+      setDeleteError(
+        requestFailureMessage(err, "Could not delete this material. Please try again."),
+      );
     } finally {
       setDeletingId(null);
     }

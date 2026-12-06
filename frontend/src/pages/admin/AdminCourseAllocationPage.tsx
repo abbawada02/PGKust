@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { getApiErrorMessage } from "../../api/errors";
 import {
   getCourses, adminAllocateCourse, adminGetAllocations, getCurrentSession,
 } from "../../api/courses";
@@ -71,11 +72,10 @@ export default function AdminCourseAllocationPage() {
       setLecturerId("");
       await loadAllocations();
     } catch (err) {
-      const resp = (err as { response?: { data?: Record<string, string[] | string> } }).response;
-      const detail = resp?.data
-        ? Object.entries(resp.data).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`).join(" | ")
-        : "Allocation failed. That course may already be allocated for this session/semester.";
-      setError(detail);
+      setError(getApiErrorMessage(
+        err,
+        "Allocation failed. That course may already be allocated for this session/semester.",
+      ));
     } finally {
       setSubmitting(false);
     }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errors";
 import {
   adminCreateTimetable, adminDeleteTimetable, adminGetAllocations,
   adminGetTimetable, adminUpdateTimetable,
@@ -15,11 +16,7 @@ const DAYS = [
 const DAY_LABELS: Record<string, string> = Object.fromEntries(DAYS);
 
 function errorMessage(err: unknown) {
-  const data = (err as { response?: { data?: Record<string, unknown> } }).response?.data;
-  if (!data) return "Request failed. Please try again.";
-  return Object.entries(data).map(([key, value]) =>
-    `${key}: ${Array.isArray(value) ? value.join(", ") : String(value)}`
-  ).join(" | ");
+  return getApiErrorMessage(err, "Request failed. Please try again.");
 }
 
 export default function AdminTimetablePage() {

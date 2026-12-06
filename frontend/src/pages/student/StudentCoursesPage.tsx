@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { isAxiosError } from "axios";
+import { getApiErrorMessage } from "../../api/errors";
 import { dropEnrollment, getMaterials, getMyEnrollments } from "../../api/courses";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseMaterial, Enrollment } from "../../types";
@@ -36,10 +36,9 @@ function CourseMaterialsRow({ allocationId }: { allocationId: number }) {
         if (active) setMaterials(data);
       })
       .catch((err: unknown) => {
-        const detail = isAxiosError<{ detail?: string }>(err)
-          ? err.response?.data?.detail
-          : undefined;
-        if (active) setError(detail ?? "Failed to load materials.");
+        if (active) {
+          setError(getApiErrorMessage(err, "Failed to load materials."));
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -129,12 +128,9 @@ export default function StudentCoursesPage() {
       setActionMessage({ type: "success", text: `${enrollment.course_code} enrollment dropped.` });
       if (expandedId === enrollment.allocation) setExpandedId(null);
     } catch (err: unknown) {
-      const detail = isAxiosError<{ detail?: string }>(err)
-        ? err.response?.data?.detail
-        : undefined;
       setActionMessage({
         type: "error",
-        text: detail ?? "Could not drop this enrollment. Please try again.",
+        text: getApiErrorMessage(err, "Could not drop this enrollment. Please try again."),
       });
     } finally {
       setDroppingId(null);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errors";
 import {
   adminCreateCourse, adminCreateProgramme, adminCreateSession,
   adminDeleteCourse, adminDeleteProgramme, adminDeleteSession,
@@ -30,28 +31,7 @@ const emptyCourse = () => ({
 });
 
 function getErrorMessage(error: unknown): string {
-  const responseData = (error as { response?: { data?: unknown } }).response?.data;
-  if (responseData === undefined) return "Request failed. Please try again.";
-  if (typeof responseData === "string") return responseData;
-
-  const data = responseData && typeof responseData === "object" && "errors" in responseData
-    ? (responseData as { errors: unknown }).errors
-    : responseData;
-  const formatMessages = (value: unknown): string => {
-    if (Array.isArray(value)) return value.map(formatMessages).filter(Boolean).join(", ");
-    if (value && typeof value === "object") {
-      return Object.entries(value).map(([field, nested]) => `${field}: ${formatMessages(nested)}`).join(" | ");
-    }
-    return String(value);
-  };
-
-  if (data && typeof data === "object") {
-    return Object.entries(data).map(([field, value]) => {
-      const messages = formatMessages(value);
-      return field === "detail" ? messages : `${field}: ${messages}`;
-    }).join(" | ");
-  }
-  return typeof data === "string" ? data : "Request failed. Please check the submitted information.";
+  return getApiErrorMessage(error, "Request failed. Please check the submitted information.");
 }
 
 export default function AdminAcademicPage() {

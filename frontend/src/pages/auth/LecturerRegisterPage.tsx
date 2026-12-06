@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ChangeEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errors";
 import { registerLecturer } from "../../api/auth";
 import Alert from "../../components/Alert";
 
@@ -40,13 +41,7 @@ export default function LecturerRegisterPage() {
       setSuccess(data.detail);
       setTimeout(() => void navigate("/login"), 2500);
     } catch (err: unknown) {
-      const resp = (err as { response?: { data?: { errors?: Record<string, string[]> } } }).response;
-      const errs = resp?.data?.errors;
-      if (errs) {
-        setError(Object.entries(errs).map(([k, v]) => `${k}: ${v.join(", ")}`).join(" | "));
-      } else {
-        setError("Registration failed. Please check your details.");
-      }
+      setError(getApiErrorMessage(err, "Registration failed. Please check your details."));
     } finally {
       setLoading(false);
     }

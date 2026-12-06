@@ -157,6 +157,23 @@ class DepartmentFeePaymentTests(TestCase):
         payment = FeePayment.objects.get(student=self.student)
         self.assertEqual(payment.amount, self.official_fee)
 
+    def test_manual_payment_validation_error_uses_standard_error_envelope(self):
+        response = self.client.post(
+            self.manual_url,
+            {"amount": "1"},
+            format="multipart",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.json(),
+            {
+                "success": False,
+                "status_code": status.HTTP_400_BAD_REQUEST,
+                "errors": {"detail": "Receipt file is required."},
+            },
+        )
+
     @patch("requests.post")
     def test_online_payment_uses_official_fee_for_manipulated_amount(self, mock_post):
         self._configure_successful_paystack_response(mock_post)
@@ -207,6 +224,16 @@ class DepartmentFeePaymentTests(TestCase):
         response = self.client.post(self.online_url, {"amount": "1"}, format="json")
 
         self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(
+            response.json(),
+            {
+                "success": False,
+                "status_code": status.HTTP_409_CONFLICT,
+                "errors": {
+                    "detail": "An existing payment must be resolved before checkout."
+                },
+            },
+        )
         mock_post.assert_not_called()
         payment.refresh_from_db()
         self.assertEqual(payment.payment_method, FeePayment.PaymentMethod.MANUAL)

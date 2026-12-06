@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { isAxiosError } from "axios";
 import { getMyAllocations } from "../../api/courses";
 import { downloadScoreSheetTemplate, uploadResultsExcel } from "../../api/results";
+import { getApiErrorMessageAsync } from "../../api/errors";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseAllocation, ExcelUploadResponse } from "../../types";
 
@@ -40,20 +40,7 @@ export default function LecturerResultsUploadPage() {
   const batchApproved = allocation?.result_batch_status === "APPROVED";
 
   async function apiErrorDetail(err: unknown): Promise<string | undefined> {
-    if (!isAxiosError(err) || !err.response) return undefined;
-    const data = err.response.data;
-    if (data instanceof Blob) {
-      try {
-        const text = await data.text();
-        const parsed = JSON.parse(text) as { detail?: string };
-        return parsed.detail ?? text;
-      } catch {
-        return undefined;
-      }
-    }
-    if (typeof data?.detail === "string") return data.detail;
-    if (data && typeof data === "object") return JSON.stringify(data);
-    return undefined;
+    return (await getApiErrorMessageAsync(err, "")) || undefined;
   }
 
   async function handleDownloadTemplate() {

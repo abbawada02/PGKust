@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
-import { isAxiosError } from "axios";
+import { getApiErrorMessage } from "../../api/errors";
 import { getMyEnrollments, getMaterials } from "../../api/courses";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { Enrollment, CourseMaterial } from "../../types";
@@ -32,8 +32,7 @@ export default function StudentCourseMaterialsPage() {
       getMaterials(pk).then(({ data }) => setMaterials(data)),
     ])
       .catch((err: unknown) => {
-        const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined;
-        setError(detail ?? "Failed to load course materials.");
+        setError(getApiErrorMessage(err, "Failed to load course materials."));
       })
       .finally(() => setLoading(false));
   }, [pk]);

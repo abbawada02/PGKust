@@ -1,17 +1,17 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { isAxiosError } from "axios";
+import {
+  getApiErrorMessage as extractApiErrorMessage,
+  getApiErrorPayload,
+} from "../../api/errors";
 import { approveBatch, getBatches } from "../../api/results";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { ResultBatchCourseProgress, SemesterResultBatch } from "../../types";
 
-interface ApiFailure {
-  detail?: unknown;
-  outstanding_courses?: unknown;
-}
-
 function getApiErrorMessage(error: unknown, fallback: string) {
-  if (!isAxiosError<ApiFailure>(error)) return fallback;
-  const data = error.response?.data;
+  const payload = getApiErrorPayload(error);
+  const data = payload && typeof payload === "object" && !Array.isArray(payload)
+    ? payload as Record<string, unknown>
+    : undefined;
   const detail = typeof data?.detail === "string" ? data.detail : "";
   const outstanding = Array.isArray(data?.outstanding_courses)
     ? data.outstanding_courses
@@ -32,7 +32,7 @@ function getApiErrorMessage(error: unknown, fallback: string) {
     return [`${code}: ${submitted}/${expected} results${missing.length ? `; missing ${missing.join(", ")}` : ""}`];
   });
   if (courses.length) return `${detail} ${courses.join("; ")}`.trim();
-  return detail || fallback;
+  return detail || extractApiErrorMessage(error, fallback);
 }
 
 function progressBadge(course: ResultBatchCourseProgress) {

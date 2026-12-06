@@ -621,6 +621,14 @@ class CourseMaterialAPITests(TestCase):
         response = self.client.get(f"/api/courses/materials/{self.allocation.id}/")
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
         self.assertEqual(response.data["detail"], "You are not enrolled in this course.")
+        self.assertEqual(
+            response.json(),
+            {
+                "success": False,
+                "status_code": status.HTTP_403_FORBIDDEN,
+                "errors": {"detail": "You are not enrolled in this course."},
+            },
+        )
 
     def test_rejected_fee_payment_does_not_block_access(self):
         FeePayment.objects.create(
@@ -1112,6 +1120,14 @@ class AdminAcademicCrudTests(APITestCase):
         }, format="json")
         self.assertEqual(missing_fee.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn("department_fee", missing_fee.data["errors"])
+        missing_fee_error = missing_fee.json()
+        self.assertEqual(missing_fee_error["success"], False)
+        self.assertEqual(
+            missing_fee_error["status_code"],
+            status.HTTP_400_BAD_REQUEST,
+        )
+        self.assertIn("department_fee", missing_fee_error["errors"])
+        self.assertEqual(missing_fee_error["errors"], missing_fee.data["errors"])
 
         for invalid_fee in ("not-a-number", "-1.00", "1.001"):
             invalid_fee_response = self.client.post(self.sessions_url, {
