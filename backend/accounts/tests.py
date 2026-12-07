@@ -709,3 +709,137 @@ class StudentStatusTests(AdminAssignSupervisorTests):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertIn('access', response.data)
+
+    def test_login_sets_refresh_token_in_secure_httponly_cookie(self):
+        student = self.create_student(StudentProfile.Programme.MSC)
+        student.status = StudentProfile.Status.ACTIVE
+        student.save(update_fields=['status'])
+
+        response = APIClient().post('/api/auth/login/', {
+            'email': student.user.email,
+            'password': 'test-password',
+        })
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertIn('access', response.data)
+        self.assertNotIn('refresh', response.data)
+
+        self.assertIn('refresh', response.cookies)
+        self.assertIn('csrftoken', response.cookies)
+
+        refresh_cookie = response.cookies['refresh']
+        self.assertTrue(refresh_cookie['httponly'])
+        self.assertTrue(refresh_cookie['secure'])
+        self.assertEqual(refresh_cookie['samesite'], 'Lax')
+    def test_refresh_uses_cookie_and_rotates_refresh_token(self):
+        student = self.create_student(StudentProfile.Programme.MSC)
+        student.status = StudentProfile.Status.ACTIVE
+        student.save(update_fields=['status'])
+
+        client = APIClient(enforce_csrf_checks=True)
+
+        login_response = client.post(
+            '/api/auth/login/',
+            {
+                'email': student.user.email,
+                'password': 'test-password',
+            },
+            format='json',
+            secure=True,
+        )
+
+        self.assertEqual(login_response.status_code, 200, login_response.data)
+
+        old_refresh = client.cookies['refresh'].value
+        csrf_token = client.cookies['csrftoken'].value
+
+        refresh_response = client.post(
+            '/api/auth/refresh/',
+            {},
+            format='json',
+            secure=True,
+            HTTP_X_CSRFTOKEN=csrf_token,
+            HTTP_REFERER='https://testserver/',
+        )
+
+        self.assertEqual(refresh_response.status_code, 200, refresh_response.data)
+        self.assertIn('access', refresh_response.data)
+        self.assertNotIn('refresh', refresh_response.data)
+        self.assertIn('refresh', refresh_response.cookies)
+        self.assertNotEqual(
+            refresh_response.cookies['refresh'].value,
+            old_refresh,
+        )
+        self.assertTrue(refresh_response.cookies['refresh']['httponly'])
+
+    def test_refresh_rejects_request_without_csrf_token(self):
+        student = self.create_student(StudentProfile.Programme.MSC)
+        student.status = StudentProfile.Status.ACTIVE
+        student.save(update_fields=['status'])
+
+        client = APIClient(enforce_csrf_checks=True)
+
+        login_response = client.post(
+            '/api/auth/login/',
+            {
+                'email': student.user.email,
+                'password': 'test-password',
+            },
+            format='json',
+            secure=True,
+        )
+
+        self.assertEqual(login_response.status_code, 200, login_response.data)
+
+        refresh_response = client.post(
+            '/api/auth/refresh/',
+            {},
+            format='json',
+            secure=True,
+        )
+
+        self.assertEqual(refresh_response.status_code, 403)
+
+    def test_logout_blacklists_cookie_token_and_clears_cookie(self):
+        student = self.create_student(StudentProfile.Programme.MSC)
+        student.status = StudentProfile.Status.ACTIVE
+        student.save(update_fields=['status'])
+
+        client = APIClient(enforce_csrf_checks=True)
+
+        login_response = client.post(
+            '/api/auth/login/',
+            {
+                'email': student.user.email,
+                'password': 'test-password',
+            },
+            format='json',
+            secure=True,
+        )
+
+        self.assertEqual(login_response.status_code, 200, login_response.data)
+
+        refresh_token = client.cookies['refresh'].value
+        csrf_token = client.cookies['csrftoken'].value
+        token = RefreshToken(refresh_token)
+        token_jti = token['jti']
+
+        client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {login_response.data['access']}"
+        )
+
+        logout_response = client.post(
+            '/api/auth/logout/',
+            {},
+            format='json',
+            secure=True,
+            HTTP_X_CSRFTOKEN=csrf_token,
+            HTTP_REFERER='https://testserver/',
+        )
+
+        self.assertEqual(logout_response.status_code, 200, logout_response.data)
+        self.assertTrue(
+            BlacklistedToken.objects.filter(token__jti=token_jti).exists()
+        )
+        self.assertIn('refresh', logout_response.cookies)
+        self.assertEqual(logout_response.cookies['refresh'].value, '')

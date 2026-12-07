@@ -1,6 +1,9 @@
 ﻿from django.db import transaction
 from django.db.models import Q
 from django.conf import settings
+from django.middleware.csrf import get_token
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect
 from django.contrib.auth.tokens import default_token_generator
 from django.core.mail import send_mail
 
@@ -52,33 +55,134 @@ def _notify_admins(title, message, link=''):
 
 
 class LoginView(TokenObtainPairView):
-    """POST /api/auth/login/  — returns access + refresh tokens.
+    """POST /api/auth/login/ — returns access token and sets refresh cookie.
 
     Rejects pending students/lecturers (see PGMSTokenObtainPairSerializer).
     """
     permission_classes = [AllowAny]
     serializer_class = PGMSTokenObtainPairSerializer
 
+    def post(self, request, *args, **kwargs):
+        response = super().post(request, *args, **kwargs)
 
+        if response.status_code == status.HTTP_200_OK:
+            refresh_token = response.data.pop('refresh', None)
+
+            if refresh_token:
+                refresh_lifetime = settings.SIMPLE_JWT['REFRESH_TOKEN_LIFETIME']
+                response.set_cookie(
+                    key='refresh',
+                    value=refresh_token,
+                    max_age=int(refresh_lifetime.total_seconds()),
+                    httponly=True,
+                    secure=getattr(settings, 'REFRESH_COOKIE_SECURE', True),
+                    samesite=getattr(settings, 'REFRESH_COOKIE_SAMESITE', 'Lax'),
+                    path=getattr(settings, 'REFRESH_COOKIE_PATH', '/api/auth/'),
+                )
+
+            get_token(request)
+
+            response.set_cookie(
+                key=settings.CSRF_COOKIE_NAME,
+                value=request.META['CSRF_COOKIE'],
+                max_age=settings.CSRF_COOKIE_AGE,
+                domain=settings.CSRF_COOKIE_DOMAIN,
+                path=settings.CSRF_COOKIE_PATH,
+                secure=settings.CSRF_COOKIE_SECURE,
+                httponly=settings.CSRF_COOKIE_HTTPONLY,
+                samesite=settings.CSRF_COOKIE_SAMESITE,
+            )
+
+        return response
+
+
+@method_decorator(csrf_protect, name='dispatch')
 class RefreshView(TokenRefreshView):
-    """POST /api/auth/refresh/ — rejects suspended/graduated students."""
+    """POST /api/auth/refresh/ — refreshes tokens using an HttpOnly cookie."""
+
     serializer_class = PGMSTokenRefreshSerializer
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        refresh_token = request.COOKIES.get('refresh')
+
+        if not refresh_token:
+            return Response(
+                {'detail': 'Refresh token required.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        serializer = self.get_serializer(data={'refresh': refresh_token})
+        serializer.is_valid(raise_exception=True)
+
+        response_data = dict(serializer.validated_data)
+        new_refresh_token = response_data.pop('refresh', None)
+
+        response = Response(response_data, status=status.HTTP_200_OK)
+
+        if new_refresh_token:
+            refresh_lifetime = settings.SIMPLE_JWT['REFRESH_TOKEN_LIFETIME']
+
+            response.set_cookie(
+                key='refresh',
+                value=new_refresh_token,
+                max_age=int(refresh_lifetime.total_seconds()),
+                httponly=True,
+                secure=getattr(settings, 'REFRESH_COOKIE_SECURE', True),
+                samesite=getattr(settings, 'REFRESH_COOKIE_SAMESITE', 'Lax'),
+                path=getattr(settings, 'REFRESH_COOKIE_PATH', '/api/auth/'),
+            )
+
+        return response
 
 
+@method_decorator(csrf_protect, name='dispatch')
 class LogoutView(APIView):
-    """POST /api/auth/logout/  — blacklists the refresh token."""
+    """POST /api/auth/logout/ — blacklists the refresh token from the HttpOnly cookie."""
+
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        refresh_token = request.data.get('refresh')
+        refresh_token = request.COOKIES.get('refresh')
+
         if not refresh_token:
-            return Response({'detail': 'Refresh token required.'}, status=status.HTTP_400_BAD_REQUEST)
+            response = Response(
+                {'detail': 'Refresh token required.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            response.delete_cookie(
+                key='refresh',
+                path=getattr(settings, 'REFRESH_COOKIE_PATH', '/api/auth/'),
+                samesite=getattr(settings, 'REFRESH_COOKIE_SAMESITE', 'Lax'),
+            )
+            return response
+
         try:
             token = RefreshToken(refresh_token)
             token.blacklist()
         except TokenError:
-            return Response({'detail': 'Token is invalid or expired.'}, status=status.HTTP_400_BAD_REQUEST)
-        return Response({'detail': 'Successfully logged out.'}, status=status.HTTP_200_OK)
+            response = Response(
+                {'detail': 'Token is invalid or expired.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+            response.delete_cookie(
+                key='refresh',
+                path=getattr(settings, 'REFRESH_COOKIE_PATH', '/api/auth/'),
+                samesite=getattr(settings, 'REFRESH_COOKIE_SAMESITE', 'Lax'),
+            )
+            return response
+
+        response = Response(
+            {'detail': 'Successfully logged out.'},
+            status=status.HTTP_200_OK
+        )
+        response.delete_cookie(
+            key='refresh',
+            path=getattr(settings, 'REFRESH_COOKIE_PATH', '/api/auth/'),
+            samesite=getattr(settings, 'REFRESH_COOKIE_SAMESITE', 'Lax'),
+        )
+
+        return response
 
 
 class MeView(APIView):
