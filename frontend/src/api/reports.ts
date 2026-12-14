@@ -16,4 +16,4 @@ export const endorseAPR = (pk: number, comments: string) =>
 export const approveAPR = (pk: number, action: "approve" | "reject", comments?: string) =>
   api.post(`/reports/apr/${pk}/approve/`, { action, comments });
 export const downloadTranscript = () =>
-  api.get("/reports/transcript/", { responseType: "blob" });
+  api.get<Blob>("/reports/transcript/", { responseType: "blob" });

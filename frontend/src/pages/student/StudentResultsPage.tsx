@@ -1,7 +1,10 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { isAxiosError } from "axios";
 import { getMyResults, getGPA } from "../../api/results";
+import { downloadTranscript } from "../../api/reports";
 import LoadingSpinner from "../../components/LoadingSpinner";
+import { useAuth } from "../../context/AuthContext";
 import type { Result, GPAResponse, SemesterGPA } from "../../types";
 
 const SEMESTER_LABEL: Record<string, string> = {
@@ -55,10 +58,13 @@ function TrendArrow({ current, previous }: { current: number; previous: number |
 }
 
 export default function StudentResultsPage() {
+  const { user } = useAuth();
   const [results, setResults] = useState<Result[]>([]);
   const [gpaData, setGpaData] = useState<GPAResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [downloadingTranscript, setDownloadingTranscript] = useState(false);
+  const [transcriptError, setTranscriptError] = useState("");
 
   useEffect(() => {
     Promise.all([
@@ -68,6 +74,36 @@ export default function StudentResultsPage() {
       .catch(() => setError("Failed to load your results."))
       .finally(() => setLoading(false));
   }, []);
+
+  async function handleDownloadTranscript() {
+    setDownloadingTranscript(true);
+    setTranscriptError("");
+    try {
+      const { data, headers } = await downloadTranscript();
+      const disposition = headers["content-disposition"];
+      const profile = user?.profile;
+      const matricNumber = profile && "matric_number" in profile ? profile.matric_number : null;
+      const filename = disposition?.match(/filename="?([^";]+)"?/i)?.[1]
+        ?? (matricNumber ? `transcript_${matricNumber}.pdf` : null);
+      if (!filename) throw new Error("Transcript filename is unavailable.");
+      const url = URL.createObjectURL(data);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setTranscriptError(
+        isAxiosError(err) && err.response?.status === 503
+          ? "Transcript PDF generation is temporarily unavailable. Please try again later."
+          : "Could not download your transcript. Please try again."
+      );
+    } finally {
+      setDownloadingTranscript(false);
+    }
+  }
 
   if (loading) return <LoadingSpinner />;
   if (error) return (
@@ -98,8 +134,22 @@ export default function StudentResultsPage() {
             Approved results only — semester by semester, with GPA and CGPA
           </p>
         </div>
-        <Link to="/student/dashboard" className="btn btn-outline-secondary btn-sm text-white">← Dashboard</Link>
+        <div className="d-flex gap-2">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleDownloadTranscript}
+            disabled={downloadingTranscript}
+          >
+            {downloadingTranscript ? "Preparing transcript…" : "Download transcript (PDF)"}
+          </button>
+          <Link to="/student/dashboard" className="btn btn-outline-secondary btn-sm text-white">← Dashboard</Link>
+        </div>
       </div>
+
+      {transcriptError && (
+        <div className="alert alert-warning py-2" role="alert">{transcriptError}</div>
+      )}
 
       {results.length === 0 ? (
         <div className="alert alert-info">
