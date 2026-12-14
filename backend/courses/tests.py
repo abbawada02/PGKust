@@ -534,6 +534,69 @@ class AdminAcademicCrudTests(APITestCase):
             reverse("courses:admin_programme_detail", args=[programme_id])
         ).status_code, status.HTTP_204_NO_CONTENT)
 
+    def test_admin_can_update_department_fee_before_any_payment(self):
+        session = self.create_session()
+        detail_url = reverse("courses:admin_session_detail", args=[session.pk])
+
+        response = self.client.patch(
+            detail_url,
+            {"department_fee": "1500.00"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["department_fee"], "1500.00")
+
+        session.refresh_from_db()
+        self.assertEqual(str(session.department_fee), "1500.00")
+
+    def test_admin_cannot_change_department_fee_after_payment_exists(self):
+        session = self.create_session()
+        FeePayment.objects.create(
+            student=self.student,
+            academic_year=session.name,
+            amount="1000.00",
+            payment_method=FeePayment.PaymentMethod.MANUAL,
+        )
+        detail_url = reverse("courses:admin_session_detail", args=[session.pk])
+
+        response = self.client.patch(
+            detail_url,
+            {"department_fee": "1500.00"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("department_fee", response.data["errors"])
+
+        session.refresh_from_db()
+        self.assertEqual(str(session.department_fee), "1000.00")
+
+    def test_admin_can_rename_session_after_payment_without_changing_fee(self):
+        session = self.create_session()
+        payment = FeePayment.objects.create(
+            student=self.student,
+            academic_year=session.name,
+            amount="1000.00",
+            payment_method=FeePayment.PaymentMethod.MANUAL,
+        )
+        detail_url = reverse("courses:admin_session_detail", args=[session.pk])
+
+        response = self.client.patch(
+            detail_url,
+            {"name": "2026/2028"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+
+        session.refresh_from_db()
+        payment.refresh_from_db()
+
+        self.assertEqual(session.name, "2026/2028")
+        self.assertEqual(str(session.department_fee), "1000.00")
+        self.assertEqual(payment.academic_year, "2026/2028")
+
     def test_students_and_lecturers_cannot_access_any_admin_crud_operation(self):
         session = self.create_session()
         programme = self.create_programme()

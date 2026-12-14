@@ -420,6 +420,18 @@ class AdminAcademicSessionDetailView(AdminAcademicDetailView):
         old_name = serializer.instance.name
         new_name = serializer.validated_data.get("name", old_name)
         with transaction.atomic():
+            old_fee = serializer.instance.department_fee
+            new_fee = serializer.validated_data.get("department_fee", old_fee)
+
+            if old_fee != new_fee and FeePayment.objects.filter(
+                academic_year=old_name
+            ).exists():
+                raise ValidationError({
+                    "department_fee": (
+                        "Cannot change the department fee because fee payments "
+                        "already exist for this academic session."
+                    )
+                })
             if old_name != new_name:
                 student_ids = FeePayment.objects.filter(
                     academic_year=old_name
