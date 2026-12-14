@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { isAxiosError } from "axios";
 import { approveBatch, getBatches } from "../../api/results";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { ResultBatchCourseProgress, SemesterResultBatch } from "../../types";
 
@@ -9,10 +10,10 @@ interface ApiFailure {
   outstanding_courses?: unknown;
 }
 
-function getApiErrorMessage(error: unknown, fallback: string) {
+function getBatchErrorMessage(error: unknown, fallback: string) {
   if (!isAxiosError<ApiFailure>(error)) return fallback;
   const data = error.response?.data;
-  const detail = typeof data?.detail === "string" ? data.detail : "";
+  const detail = getApiErrorMessage(error, fallback);
   const outstanding = Array.isArray(data?.outstanding_courses)
     ? data.outstanding_courses
     : [];
@@ -32,7 +33,7 @@ function getApiErrorMessage(error: unknown, fallback: string) {
     return [`${code}: ${submitted}/${expected} results${missing.length ? `; missing ${missing.join(", ")}` : ""}`];
   });
   if (courses.length) return `${detail} ${courses.join("; ")}`.trim();
-  return detail || fallback;
+  return detail;
 }
 
 function progressBadge(course: ResultBatchCourseProgress) {
@@ -63,7 +64,7 @@ export default function AdminResultsPage() {
       setBatches(data);
       setError("");
     } catch (err: unknown) {
-      setError(getApiErrorMessage(err, "Failed to load result batches."));
+      setError(getBatchErrorMessage(err, "Failed to load result batches."));
     } finally {
       setLoading(false);
     }
@@ -78,7 +79,7 @@ export default function AdminResultsPage() {
         setError("");
       })
       .catch((err: unknown) => {
-        if (active) setError(getApiErrorMessage(err, "Failed to load result batches."));
+        if (active) setError(getBatchErrorMessage(err, "Failed to load result batches."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -93,7 +94,7 @@ export default function AdminResultsPage() {
       await approveBatch(batch.id, action);
       await loadBatches();
     } catch (err: unknown) {
-      setError(getApiErrorMessage(
+      setError(getBatchErrorMessage(
         err,
         "You may not have permission to update this batch, or the batch could not be changed.",
       ));

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { adminPendingEnrollments, adminApproveEnrollment } from "../../api/courses";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
 import type { Enrollment } from "../../types";
@@ -17,8 +18,8 @@ export default function AdminEnrollmentsPage() {
       .then(({ data }) => {
         if (active) setEnrollments(data);
       })
-      .catch(() => {
-        if (active) setError("Failed to load pending enrollments.");
+      .catch((err: unknown) => {
+        if (active) setError(getApiErrorMessage(err, "Failed to load pending enrollments."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -34,8 +35,8 @@ export default function AdminEnrollmentsPage() {
       await adminApproveEnrollment(pk, action);
       setSuccess(action === "approve" ? "Enrollment approved." : "Enrollment rejected.");
       setEnrollments((prev) => prev.filter((e) => e.id !== pk));
-    } catch {
-      setError("Action failed. Please try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Action failed. Please try again."));
     } finally {
       setActingId(null);
     }

@@ -2,30 +2,39 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { getNotifications, markRead, markAllRead } from "../api/notifications";
+import { getApiErrorMessage } from "../api/errorMessage";
 import LoadingSpinner from "../components/LoadingSpinner";
 import type { Notification } from "../types";
 
 export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const navigate = useNavigate();
   const { loadUser } = useAuth();
 
   const load = useCallback(() => {
     setLoading(true);
     void getNotifications()
-      .then(({ data }) => setNotifications(data.results))
-      .catch(() => { /* ignore */ })
+      .then(({ data }) => {
+        setNotifications(data.results);
+        setError("");
+      })
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Could not load notifications.")))
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => { load(); }, [load]);
 
-  const handleMarkRead = (pk: number) => void markRead(pk).then(load);
-  const handleMarkAll  = () => void markAllRead().then(load);
+  const handleMarkRead = (pk: number) => void markRead(pk)
+    .then(load)
+    .catch((err: unknown) => setError(getApiErrorMessage(err, "Could not mark this notification as read.")));
+  const handleMarkAll = () => void markAllRead()
+    .then(load)
+    .catch((err: unknown) => setError(getApiErrorMessage(err, "Could not mark notifications as read.")));
 
   const handleOpen = (n: Notification) => {
-    if (!n.is_read) void markRead(n.id).then(load);
+    if (!n.is_read) handleMarkRead(n.id);
     void loadUser();
     if (n.link) navigate(n.link);
   };
@@ -40,7 +49,8 @@ export default function NotificationsPage() {
           Mark All Read
         </button>
       </div>
-      {notifications.length === 0 && (
+      {error && <div className="alert alert-danger" role="alert">{error}</div>}
+      {!error && notifications.length === 0 && (
         <div className="text-center text-muted py-5">No notifications.</div>
       )}
       <div className="list-group">

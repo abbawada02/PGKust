@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { getMyAllocations } from "../../api/courses";
 import api from "../../api/client";
+import { getApiErrorMessage, getBlobApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseAllocation } from "../../types";
 
@@ -18,7 +19,7 @@ export default function LecturerAllocationsPage() {
   useEffect(() => {
     getMyAllocations()
       .then(({ data }) => setAllocations(data))
-      .catch(() => setError("Failed to load your course allocations."))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Failed to load your course allocations.")))
       .finally(() => setLoading(false));
   }, []);
 
@@ -33,8 +34,8 @@ export default function LecturerAllocationsPage() {
       anchor.download = `students-${allocationId}.csv`;
       anchor.click();
       window.URL.revokeObjectURL(url);
-    } catch {
-      setError("Could not download the student list for this course.");
+    } catch (err) {
+      setError(await getBlobApiErrorMessage(err, "Could not download the student list for this course."));
     }
   };
 

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { getPendingLecturers, approveLecturer, updateLecturer } from "../../api/auth";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
 import type { LecturerProfile } from "../../types";
@@ -27,8 +28,8 @@ export default function AdminLecturersPage() {
     try {
       const { data } = await getPendingLecturers();
       setLecturers(data);
-    } catch {
-      setError("Could not load pending lecturers.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not load pending lecturers."));
     } finally {
       setLoading(false);
     }
@@ -42,8 +43,8 @@ export default function AdminLecturersPage() {
     try {
       await approveLecturer(pk, action);
       setLecturers((prev) => prev.filter((l) => l.id !== pk));
-    } catch {
-      setError("Action failed. Please try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Action failed. Please try again."));
     } finally {
       setActingId(null);
     }
@@ -74,8 +75,8 @@ export default function AdminLecturersPage() {
       const { data } = await updateLecturer(pk, editForm);
       setLecturers((prev) => prev.map((l) => (l.id === pk ? data : l)));
       cancelEdit();
-    } catch {
-      setError("Could not save changes. Check the fields and try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not save changes. Check the fields and try again."));
     } finally {
       setSaving(false);
     }

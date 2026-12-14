@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getTimetable } from "../../api/courses";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { TimetableEntry } from "../../types";
 
@@ -16,7 +17,7 @@ export default function LecturerTimetablePage() {
 
   useEffect(() => {
     getTimetable().then(({ data }) => setEntries(data))
-      .catch(() => setError("Failed to load your timetable."))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Failed to load your timetable.")))
       .finally(() => setLoading(false));
   }, []);
 

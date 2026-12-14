@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "../../context/AuthContext";
 import { getMyAllocations, getTimetable } from "../../api/courses";
 import { getSupervisedStudents } from "../../api/auth";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseAllocation, TimetableEntry, LecturerProfile, StudentProfile } from "../../types";
 
@@ -20,7 +21,7 @@ export default function LecturerDashboard() {
       getTimetable().then(({ data }) => setTimetable(data)).catch(() => { /* none */ }),
       getSupervisedStudents()
         .then(({ data }) => setSupervisedStudents(data))
-        .catch(() => setSupervisedStudentsError("Could not load your assigned students.")),
+        .catch((err: unknown) => setSupervisedStudentsError(getApiErrorMessage(err, "Could not load your assigned students."))),
     ]).finally(() => setLoading(false));
   }, []);
 

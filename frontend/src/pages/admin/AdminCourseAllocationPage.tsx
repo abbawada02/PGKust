@@ -3,6 +3,7 @@ import {
   getCourses, adminAllocateCourse, adminGetAllocations, getCurrentSession,
 } from "../../api/courses";
 import { getAllLecturers } from "../../api/auth";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
 import type { Course, CourseAllocation, LecturerProfile, AcademicSession, Semester } from "../../types";
@@ -41,8 +42,8 @@ export default function AdminCourseAllocationPage() {
         setSession(currentSession);
         setAllocations(allocationsResponse.data);
       })
-      .catch(() => {
-        if (active) setError("Failed to load course allocation data.");
+      .catch((err: unknown) => {
+        if (active) setError(getApiErrorMessage(err, "Failed to load course allocation data."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -71,11 +72,7 @@ export default function AdminCourseAllocationPage() {
       setLecturerId("");
       await loadAllocations();
     } catch (err) {
-      const resp = (err as { response?: { data?: Record<string, string[] | string> } }).response;
-      const detail = resp?.data
-        ? Object.entries(resp.data).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(", ") : v}`).join(" | ")
-        : "Allocation failed. That course may already be allocated for this session/semester.";
-      setError(detail);
+      setError(getApiErrorMessage(err, "Allocation failed. That course may already be allocated for this session/semester."));
     } finally {
       setSubmitting(false);
     }

@@ -1,31 +1,9 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
-import { isAxiosError } from "axios";
 import { deleteMaterial, getMyAllocations, getMaterials, uploadMaterial } from "../../api/courses";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseAllocation, CourseMaterial } from "../../types";
-
-function requestFailureMessage(error: unknown, fallback: string) {
-  if (isAxiosError<{ detail?: unknown; errors?: unknown }>(error)) {
-    const response = error.response?.data;
-    const detail = response?.detail ?? response?.errors;
-    if (typeof detail === "string") return detail;
-    if (detail && typeof detail === "object") {
-      const messages = Object.values(detail).flatMap((value) =>
-        Array.isArray(value) ? value : [value],
-      );
-      const message = messages.find((value): value is string => typeof value === "string");
-      if (message) return message;
-    }
-    if (error.response) {
-      return `Request failed with HTTP ${error.response.status}. Check the server logs for details.`;
-    }
-    if (error.request) {
-      return "No response received from the server. Check that the backend is running and try again.";
-    }
-  }
-  return fallback;
-}
 
 function fileIcon(filename: string) {
   const ext = filename.split(".").pop()?.toLowerCase();
@@ -66,7 +44,7 @@ export default function LecturerMaterialsPage() {
       }),
       getMaterials(pk).then(({ data }) => setMaterials(data)),
     ])
-      .catch(() => setPageError("Failed to load course data."))
+      .catch((err: unknown) => setPageError(getApiErrorMessage(err, "Failed to load course data.")))
       .finally(() => setLoading(false));
   }, [pk]);
 
@@ -89,7 +67,7 @@ export default function LecturerMaterialsPage() {
       if (fileRef.current) fileRef.current.value = "";
       setUploadSuccess("Material uploaded successfully.");
     } catch (error: unknown) {
-      setUploadError(requestFailureMessage(error, "Upload could not be completed. Please try again."));
+      setUploadError(getApiErrorMessage(error, "Upload could not be completed. Please try again."));
     } finally {
       setUploading(false);
     }
@@ -105,8 +83,7 @@ export default function LecturerMaterialsPage() {
       setMaterials((previous) => previous.filter((item) => item.id !== material.id));
       setDeleteSuccess("Material deleted successfully.");
     } catch (err: unknown) {
-      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined;
-      setDeleteError(detail ?? "Could not delete this material. Please try again.");
+      setDeleteError(getApiErrorMessage(err, "Could not delete this material. Please try again."));
     } finally {
       setDeletingId(null);
     }

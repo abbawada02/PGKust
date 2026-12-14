@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { getAllLecturers, getPendingStudents, approveStudent, updateStudent } from "../../api/auth";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
 import type { LecturerProfile, StudentProfile, ProgrammeType } from "../../types";
@@ -33,8 +34,8 @@ export default function AdminStudentsPage() {
       ]);
       setStudents(studentsResponse.data);
       setSupervisors(lecturersResponse.data.filter((lecturer) => lecturer.is_supervisor));
-    } catch {
-      setError("Could not load pending students or supervisors.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not load pending students or supervisors."));
     } finally {
       setLoading(false);
     }
@@ -48,8 +49,8 @@ export default function AdminStudentsPage() {
     try {
       await approveStudent(pk, action);
       setStudents((prev) => prev.filter((s) => s.id !== pk));
-    } catch {
-      setError("Action failed. Please try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Action failed. Please try again."));
     } finally {
       setActingId(null);
     }
@@ -81,8 +82,8 @@ export default function AdminStudentsPage() {
       const { data } = await updateStudent(pk, editForm);
       setStudents((prev) => prev.map((s) => (s.id === pk ? data : s)));
       cancelEdit();
-    } catch {
-      setError("Could not save changes. Check the fields and try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not save changes. Check the fields and try again."));
     } finally {
       setSaving(false);
     }

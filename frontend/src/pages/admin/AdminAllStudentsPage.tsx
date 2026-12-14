@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import {
   changeStudentStatus,
   getAllLecturers,
@@ -52,8 +53,8 @@ export default function AdminAllStudentsPage() {
         setStudents(students);
         setSupervisors(supervisors);
       })
-      .catch(() => {
-        if (active) setError("Could not load students or supervisors. Please try again.");
+      .catch((err: unknown) => {
+        if (active) setError(getApiErrorMessage(err, "Could not load students or supervisors. Please try again."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -87,8 +88,8 @@ export default function AdminAllStudentsPage() {
       const { data } = await updateStudent(pk, editForm);
       setStudents((current) => current.map((student) => student.id === pk ? data : student));
       cancelEdit();
-    } catch {
-      setError("Could not save changes. Check the fields and try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not save changes. Check the fields and try again."));
     } finally {
       setSaving(false);
     }
@@ -110,8 +111,8 @@ export default function AdminAllStudentsPage() {
         const updated = current.map((item) => item.id === student.id ? data : item);
         return statusFilter ? updated.filter((item) => item.status === statusFilter) : updated;
       });
-    } catch {
-      setError("Could not change the student's status. Please try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not change the student's status. Please try again."));
     } finally {
       setActingId(null);
     }

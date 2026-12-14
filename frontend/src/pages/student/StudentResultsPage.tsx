@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { getMyResults, getGPA } from "../../api/results";
 import { downloadTranscript } from "../../api/reports";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import { useAuth } from "../../context/AuthContext";
 import type { Result, GPAResponse, SemesterGPA } from "../../types";
@@ -71,7 +72,7 @@ export default function StudentResultsPage() {
       getMyResults().then(({ data }) => setResults(data)),
       getGPA().then(({ data }) => setGpaData(data)),
     ])
-      .catch(() => setError("Failed to load your results."))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Failed to load your results.")))
       .finally(() => setLoading(false));
   }, []);
 

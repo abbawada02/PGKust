@@ -1,20 +1,9 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { isAxiosError } from "axios";
 import { changePassword, updateMyProfile } from "../api/auth";
+import { getApiErrorMessage } from "../api/errorMessage";
 import Alert from "../components/Alert";
 import { useAuth } from "../context/AuthContext";
-
-function errorMessage(error: unknown, fallback: string) {
-  if (!isAxiosError<Record<string, unknown>>(error)) return fallback;
-  const data = error.response?.data;
-  if (typeof data?.detail === "string") return data.detail;
-  for (const value of Object.values(data ?? {})) {
-    if (Array.isArray(value)) return value.join(" ");
-    if (typeof value === "string") return value;
-  }
-  return fallback;
-}
 
 export default function ProfilePage() {
   const { user, updateUser, clearSession } = useAuth();
@@ -50,7 +39,7 @@ export default function ProfilePage() {
       setPicture(null);
       setProfileSuccess("Your profile has been updated.");
     } catch (err: unknown) {
-      setProfileError(errorMessage(err, "Could not update your profile. Please try again."));
+      setProfileError(getApiErrorMessage(err, "Could not update your profile. Please try again."));
     } finally {
       setProfileLoading(false);
     }
@@ -73,7 +62,7 @@ export default function ProfilePage() {
       clearSession();
       navigate("/login", { replace: true, state: { message: data.detail } });
     } catch (err: unknown) {
-      setPasswordError(errorMessage(err, "Could not change your password. Please try again."));
+      setPasswordError(getApiErrorMessage(err, "Could not change your password. Please try again."));
     } finally {
       setPasswordLoading(false);
     }

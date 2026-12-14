@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import {
   adminCreateTimetable, adminDeleteTimetable, adminGetAllocations,
   adminGetTimetable, adminUpdateTimetable,
@@ -13,14 +14,6 @@ const DAYS = [
   ["THU", "Thursday"], ["FRI", "Friday"],
 ] as const;
 const DAY_LABELS: Record<string, string> = Object.fromEntries(DAYS);
-
-function errorMessage(err: unknown) {
-  const data = (err as { response?: { data?: Record<string, unknown> } }).response?.data;
-  if (!data) return "Request failed. Please try again.";
-  return Object.entries(data).map(([key, value]) =>
-    `${key}: ${Array.isArray(value) ? value.join(", ") : String(value)}`
-  ).join(" | ");
-}
 
 export default function AdminTimetablePage() {
   const [entries, setEntries] = useState<TimetableEntry[]>([]);
@@ -44,7 +37,7 @@ export default function AdminTimetablePage() {
     setAllocations(allocationList);
   }, []);
 
-  useEffect(() => { load().catch(() => setError("Failed to load timetable data.")).finally(() => setLoading(false)); }, [load]);
+  useEffect(() => { load().catch((err: unknown) => setError(getApiErrorMessage(err, "Failed to load timetable data."))).finally(() => setLoading(false)); }, [load]);
 
   function resetForm() {
     setEditing(null); setAllocation(""); setDay("MON"); setStartTime(""); setEndTime(""); setVenue("");
@@ -61,14 +54,14 @@ export default function AdminTimetablePage() {
       if (editing) await adminUpdateTimetable(editing.id, payload);
       else await adminCreateTimetable(payload);
       await load(); setSuccess(editing ? "Timetable entry updated." : "Timetable entry created."); resetForm();
-    } catch (err: unknown) { setError(errorMessage(err)); }
+    } catch (err: unknown) { setError(getApiErrorMessage(err, "Request failed. Please try again.")); }
     finally { setSaving(false); }
   }
   async function remove(entry: TimetableEntry) {
     if (!window.confirm(`Delete the timetable entry for ${entry.allocation_detail.course_code}?`)) return;
     setError(""); setSuccess("");
     try { await adminDeleteTimetable(entry.id); setEntries((prev) => prev.filter((item) => item.id !== entry.id)); setSuccess("Timetable entry deleted."); }
-    catch (err: unknown) { setError(errorMessage(err)); }
+    catch (err: unknown) { setError(getApiErrorMessage(err, "Request failed. Please try again.")); }
   }
 
   if (loading) return <LoadingSpinner />;

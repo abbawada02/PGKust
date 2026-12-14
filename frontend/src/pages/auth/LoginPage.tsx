@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate, Link, useLocation } from "react-router-dom";
-import { isAxiosError } from "axios";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import { useAuth } from "../../context/AuthContext";
 import Alert from "../../components/Alert";
 
@@ -24,8 +24,7 @@ export default function LoginPage() {
       else if (user.role === "LECTURER") navigate("/lecturer/dashboard");
       else navigate("/admin/dashboard");
     } catch (err) {
-      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined;
-      setError(detail || "Invalid email or password.");
+      setError(getApiErrorMessage(err, "Invalid email or password."));
     } finally {
       setLoading(false);
     }

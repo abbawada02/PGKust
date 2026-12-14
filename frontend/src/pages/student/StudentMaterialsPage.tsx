@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { getMyEnrollments } from "../../api/courses";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { Enrollment } from "../../types";
 
@@ -12,7 +13,7 @@ export default function StudentMaterialsPage() {
   useEffect(() => {
     getMyEnrollments()
       .then(({ data }) => setEnrollments(data))
-      .catch(() => setError("Failed to load your courses."))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Failed to load your courses.")))
       .finally(() => setLoading(false));
   }, []);
 

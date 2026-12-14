@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import {
   adminCreateCourse, adminCreateProgramme, adminCreateSession,
   adminDeleteCourse, adminDeleteProgramme, adminDeleteSession,
@@ -28,31 +29,6 @@ const emptyCourse = () => ({
   code: "", title: "", credit_units: "1", semester: "FIRST" as Semester,
   programme: "", is_elective: false, is_active: true, description: "",
 });
-
-function getErrorMessage(error: unknown): string {
-  const responseData = (error as { response?: { data?: unknown } }).response?.data;
-  if (responseData === undefined) return "Request failed. Please try again.";
-  if (typeof responseData === "string") return responseData;
-
-  const data = responseData && typeof responseData === "object" && "errors" in responseData
-    ? (responseData as { errors: unknown }).errors
-    : responseData;
-  const formatMessages = (value: unknown): string => {
-    if (Array.isArray(value)) return value.map(formatMessages).filter(Boolean).join(", ");
-    if (value && typeof value === "object") {
-      return Object.entries(value).map(([field, nested]) => `${field}: ${formatMessages(nested)}`).join(" | ");
-    }
-    return String(value);
-  };
-
-  if (data && typeof data === "object") {
-    return Object.entries(data).map(([field, value]) => {
-      const messages = formatMessages(value);
-      return field === "detail" ? messages : `${field}: ${messages}`;
-    }).join(" | ");
-  }
-  return typeof data === "string" ? data : "Request failed. Please check the submitted information.";
-}
 
 export default function AdminAcademicPage() {
   const [section, setSection] = useState<Section>("sessions");
@@ -90,7 +66,7 @@ export default function AdminAcademicPage() {
         setCourses(courseResponse.data);
       })
       .catch((loadError: unknown) => {
-        if (active) setError(getErrorMessage(loadError));
+        if (active) setError(getApiErrorMessage(loadError, "Request failed. Please try again."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -181,7 +157,7 @@ export default function AdminAcademicPage() {
       setSuccess(`${SECTION_LABELS[section].replace(/s$/, "")} ${editingId !== null ? "updated" : "created"} successfully.`);
       resetForm();
     } catch (saveError: unknown) {
-      setError(getErrorMessage(saveError));
+      setError(getApiErrorMessage(saveError, "Request failed. Please try again."));
     } finally {
       setSaving(false);
     }
@@ -200,7 +176,7 @@ export default function AdminAcademicPage() {
       setSuccess(`${SECTION_LABELS[section].replace(/s$/, "")} deleted successfully.`);
       if (editingId === id) resetForm();
     } catch (deleteError: unknown) {
-      setError(getErrorMessage(deleteError));
+      setError(getApiErrorMessage(deleteError, "Request failed. Please try again."));
     } finally {
       setDeletingId(null);
     }

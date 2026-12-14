@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getAdminStudentReview, getAllStudents } from "../../api/auth";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import Alert from "../../components/Alert";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { StudentProfile, StudentReview } from "../../types";
@@ -38,8 +39,8 @@ export default function AdminStudentReviewPage() {
             current !== null && data.some((student) => student.id === current) ? current : null
           );
         })
-        .catch(() => {
-          if (active) setError("Could not load students. Please try again.");
+        .catch((err: unknown) => {
+          if (active) setError(getApiErrorMessage(err, "Could not load students. Please try again."));
         })
         .finally(() => {
           if (active) setListLoading(false);
@@ -62,9 +63,9 @@ export default function AdminStudentReviewPage() {
           setProfileErrorId(null);
         }
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (active) {
-          setProfileError("Could not load this student's profile. Please try again.");
+          setProfileError(getApiErrorMessage(err, "Could not load this student's profile. Please try again."));
           setProfileErrorId(selectedId);
         }
       })

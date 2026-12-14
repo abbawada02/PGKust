@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { getAllLecturers, updateLecturer } from "../../api/auth";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
 import type { LecturerProfile } from "../../types";
@@ -34,8 +35,8 @@ export default function AdminAllLecturersPage() {
       .then((data) => {
         if (active) setLecturers(data);
       })
-      .catch(() => {
-        if (active) setError("Could not load lecturers. Please try again.");
+      .catch((err: unknown) => {
+        if (active) setError(getApiErrorMessage(err, "Could not load lecturers. Please try again."));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -68,8 +69,8 @@ export default function AdminAllLecturersPage() {
       const { data } = await updateLecturer(pk, editForm);
       setLecturers((current) => current.map((lecturer) => lecturer.id === pk ? data : lecturer));
       cancelEdit();
-    } catch {
-      setError("Could not save changes. Check the fields and try again.");
+    } catch (err) {
+      setError(getApiErrorMessage(err, "Could not save changes. Check the fields and try again."));
     } finally {
       setSaving(false);
     }

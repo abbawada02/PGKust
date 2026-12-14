@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { getAvailableAllocations, getMyEnrollments, enroll } from "../../api/courses";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import Alert from "../../components/Alert";
 import { useAuth } from "../../context/AuthContext";
@@ -36,8 +37,8 @@ export default function StudentEnrollPage() {
           setEnrollments(data.enrollments);
         }
       })
-      .catch(() => {
-        if (active) setError("Failed to load available courses.");
+      .catch((err: unknown) => {
+        if (active) setError(getApiErrorMessage(err, "Failed to load available courses."));
       })
       .finally(() => {
         if (active) setLoading(false);

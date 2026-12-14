@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import { isAxiosError } from "axios";
 import { getMyAllocations } from "../../api/courses";
 import { downloadScoreSheetTemplate, uploadResultsExcel } from "../../api/results";
+import { getApiErrorMessage, getBlobApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseAllocation, ExcelUploadResponse } from "../../types";
 
@@ -32,29 +32,12 @@ export default function LecturerResultsUploadPage() {
           return data[0]?.id ?? null;
         });
       })
-      .catch(() => setError("Failed to load your course allocations."))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Failed to load your course allocations.")))
       .finally(() => setLoading(false));
   }, [preselected]);
 
   const allocation = allocations.find((a) => a.id === allocationId) ?? null;
   const batchApproved = allocation?.result_batch_status === "APPROVED";
-
-  async function apiErrorDetail(err: unknown): Promise<string | undefined> {
-    if (!isAxiosError(err) || !err.response) return undefined;
-    const data = err.response.data;
-    if (data instanceof Blob) {
-      try {
-        const text = await data.text();
-        const parsed = JSON.parse(text) as { detail?: string };
-        return parsed.detail ?? text;
-      } catch {
-        return undefined;
-      }
-    }
-    if (typeof data?.detail === "string") return data.detail;
-    if (data && typeof data === "object") return JSON.stringify(data);
-    return undefined;
-  }
 
   async function handleDownloadTemplate() {
     if (!allocationId || !allocation) {
@@ -76,8 +59,7 @@ export default function LecturerResultsUploadPage() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (err) {
-      const detail = await apiErrorDetail(err);
-      setError(detail ?? "Failed to download the score sheet template.");
+      setError(await getBlobApiErrorMessage(err, "Failed to download the score sheet template."));
     } finally {
       setDownloading(false);
     }
@@ -98,8 +80,7 @@ export default function LecturerResultsUploadPage() {
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
     } catch (err) {
-      const detail = await apiErrorDetail(err);
-      setError(detail ?? "Upload failed. Check that the selected allocation is correct and the server is running.");
+      setError(getApiErrorMessage(err, "Upload failed. Check that the selected allocation is correct and the server is running."));
     } finally {
       setUploading(false);
     }
