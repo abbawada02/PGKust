@@ -40,7 +40,7 @@ export default function AdminDashboard() {
       color: "warning",
     },
     { label: "Result Batches", count: batches.data, to: "/admin/results", color: "primary" },
-    { label: "Fee Approvals", count: fees.data, color: "danger" },
+    { label: "Fee Approvals", count: fees.data, to: "/admin/fees", color: "danger" },
     { label: "APR Reviews", count: aprs.data, color: "secondary" },
   ];
   const hasError = queries.some((query) => query.isError);

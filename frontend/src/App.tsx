@@ -12,6 +12,7 @@ import LecturerRegisterPage from "./pages/auth/LecturerRegisterPage";
 import StudentDashboard from "./pages/student/StudentDashboard";
 import LecturerDashboard from "./pages/lecturer/LecturerDashboard";
 import AdminDashboard from "./pages/admin/AdminDashboard";
+import AdminFeesPage from "./pages/admin/AdminFeesPage";
 import AdminStudentsPage from "./pages/admin/AdminStudentsPage";
 import AdminLecturersPage from "./pages/admin/AdminLecturersPage";
 import AdminAllStudentsPage from "./pages/admin/AdminAllStudentsPage";
@@ -103,6 +104,7 @@ function AppRoutes() {
           {/* Admin */}
           <Route element={<ProtectedRoute allowedRoles={["ADMIN"]} />}>
             <Route path="/admin/dashboard" element={<AdminDashboard />} />
+            <Route path="/admin/fees" element={<AdminFeesPage />} />
             <Route path="/admin/students" element={<AdminStudentsPage />} />
             <Route path="/admin/student-review" element={<AdminStudentReviewPage />} />
             <Route path="/admin/students/all" element={<AdminAllStudentsPage />} />

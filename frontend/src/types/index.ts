@@ -304,7 +304,7 @@ export interface FeePayment {
   student: number;
   student_name: string;
   academic_year: string;
-  amount: number;
+  amount: string;
   payment_method: PaymentMethod;
   status: PaymentStatus;
   transaction_reference: string | null;

@@ -22,6 +22,7 @@ const navigation = {
   ],
   ADMIN: [
     { to: "/admin/dashboard", label: "Dashboard", icon: "bi-speedometer2" },
+    { to: "/admin/fees", label: "Fee Review", icon: "bi-cash-coin" },
     { to: "/admin/students", label: "Pending Students", icon: "bi-people" },
     { to: "/admin/students/all", label: "All Students", icon: "bi-people-fill" },
     { to: "/admin/student-review", label: "Student Review", icon: "bi-person-lines-fill" },
