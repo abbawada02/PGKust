@@ -5,9 +5,27 @@ const api = axios.create({
   headers: { "Content-Type": "application/json" },
 });
 
+let refreshPromise: Promise<{ access: string; refresh: string }> | null = null;
+
 export const clearAuthTokens = () => {
   localStorage.removeItem("access");
   localStorage.removeItem("refresh");
+};
+
+const refreshAuthTokens = (refresh: string) => {
+  if (!refreshPromise) {
+    refreshPromise = axios
+      .post<{ access: string; refresh: string }>("/api/auth/refresh/", { refresh })
+      .then(({ data }) => {
+        localStorage.setItem("access", data.access);
+        localStorage.setItem("refresh", data.refresh);
+        return data;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
+  }
+  return refreshPromise;
 };
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
@@ -34,11 +52,7 @@ api.interceptors.response.use(
         return Promise.reject(err);
       }
       try {
-        const { data } = await axios.post<{ access: string; refresh: string }>(
-          "/api/auth/refresh/", { refresh }
-        );
-        localStorage.setItem("access", data.access);
-        localStorage.setItem("refresh", data.refresh);
+        const data = await refreshAuthTokens(refresh);
         original.headers.Authorization = `Bearer ${data.access}`;
         return api(original);
       } catch {
