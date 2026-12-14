@@ -13,12 +13,14 @@ const navigation = {
     { to: "/student/timetable", label: "Timetable", icon: "bi-calendar3" },
     { to: "/student/results", label: "Results and GPA", icon: "bi-clipboard-data" },
     { to: "/student/fees", label: "Fees", icon: "bi-cash-coin" },
+    { to: "/student/apr", label: "Annual Progress", icon: "bi-file-earmark-text" },
   ],
   LECTURER: [
     { to: "/lecturer/dashboard", label: "Dashboard", icon: "bi-speedometer2" },
     { to: "/lecturer/allocations", label: "My Courses", icon: "bi-journal-bookmark" },
     { to: "/lecturer/timetable", label: "Timetable", icon: "bi-calendar3" },
     { to: "/lecturer/results/upload", label: "Upload Results", icon: "bi-cloud-upload" },
+    { to: "/lecturer/apr", label: "Annual Progress", icon: "bi-file-earmark-text" },
   ],
   ADMIN: [
     { to: "/admin/dashboard", label: "Dashboard", icon: "bi-speedometer2" },
@@ -33,6 +35,7 @@ const navigation = {
     { to: "/admin/enrollments", label: "Enrollments", icon: "bi-card-checklist" },
     { to: "/admin/results", label: "Results", icon: "bi-clipboard-data" },
     { to: "/admin/timetable", label: "Timetable", icon: "bi-calendar3" },
+    { to: "/admin/apr", label: "Annual Progress", icon: "bi-file-earmark-text" },
   ],
 } as const;
 
@@ -203,7 +206,15 @@ export default function Navbar() {
           </div>
           <div className="collapse navbar-collapse sidebar-body" id="navMain">
             <ul className="navbar-nav me-auto mb-2 mb-lg-0">
-              {navigation[user.role].map(({ to, label, icon }) => (
+              {navigation[user.role].filter(({ to }) => {
+                if (to === "/student/apr") {
+                  return !!user.profile && "programme" in user.profile && user.profile.programme === "PHD";
+                }
+                if (to === "/admin/apr") {
+                  return !!user.profile && "admin_role" in user.profile && user.profile.admin_role === "PG_COORDINATOR";
+                }
+                return true;
+              }).map(({ to, label, icon }) => (
                 <li className="nav-item" key={to}>
                   <NavLink className={navLinkClass} to={to}>
                     <i className={`bi ${icon} nav-icon`} />
