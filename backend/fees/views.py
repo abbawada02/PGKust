@@ -1,5 +1,7 @@
 import hashlib
 import hmac
+from decimal import Decimal
+
 from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -54,12 +56,21 @@ class FeeStatusView(APIView):
 
 
 class ManualPaymentView(APIView):
-    """POST /api/fees/pay/manual/  — student uploads receipt."""
+    """POST /api/fees/pay/manual/ — student uploads receipt."""
     permission_classes = [IsActiveStudent]
     parser_classes = [MultiPartParser, FormParser]
 
     def post(self, request):
-        year = _current_academic_year()
+        from courses.models import AcademicSession
+
+        session = AcademicSession.objects.filter(is_current=True).first()
+        if session is None:
+            return Response(
+                {"detail": "No current academic session is configured."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        year = session.name
         if FeePayment.objects.filter(
             student=request.user.student_profile,
             academic_year=year,
@@ -67,7 +78,7 @@ class ManualPaymentView(APIView):
         ).exists():
             return Response(
                 {"detail": "A payment record already exists for this year."},
-                status=400
+                status=400,
             )
 
         receipt = request.FILES.get("receipt")
@@ -77,21 +88,29 @@ class ManualPaymentView(APIView):
         fee = FeePayment.objects.create(
             student=request.user.student_profile,
             academic_year=year,
-            amount=request.data.get("amount", 0),
+            amount=session.department_fee,
             payment_method=FeePayment.PaymentMethod.MANUAL,
             receipt_file=receipt,
             status=FeePayment.Status.PENDING,
         )
         return Response(FeePaymentSerializer(fee).data, status=201)
 
-
 class InitiateOnlinePaymentView(APIView):
-    """POST /api/fees/pay/online/initialize/  — returns Paystack authorization URL."""
+    """POST /api/fees/pay/online/initialize/ — returns Paystack authorization URL."""
     permission_classes = [IsActiveStudent]
 
     def post(self, request):
         import requests as http_req
-        year = _current_academic_year()
+        from courses.models import AcademicSession
+
+        session = AcademicSession.objects.filter(is_current=True).first()
+        if session is None:
+            return Response(
+                {"detail": "No current academic session is configured."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        year = session.name
         if FeePayment.objects.filter(
             student=request.user.student_profile,
             academic_year=year,
@@ -99,7 +118,7 @@ class InitiateOnlinePaymentView(APIView):
         ).exists():
             return Response({"detail": "Fee already paid for this year."}, status=400)
 
-        amount_kobo = int(request.data.get("amount", 50000)) * 100
+        amount_kobo = int(session.department_fee * Decimal("100"))
         payload = {
             "email": request.user.email,
             "amount": amount_kobo,
@@ -118,7 +137,7 @@ class InitiateOnlinePaymentView(APIView):
         data = resp.json()
         if not data.get("status"):
             return Response({"detail": "Paystack initialization failed."}, status=502)
-        # Store a pending record
+
         FeePayment.objects.update_or_create(
             student=request.user.student_profile,
             academic_year=year,
@@ -126,8 +145,8 @@ class InitiateOnlinePaymentView(APIView):
                 "payment_method": FeePayment.PaymentMethod.ONLINE,
                 "status": FeePayment.Status.PENDING,
                 "transaction_reference": data["data"]["reference"],
-                "amount": request.data.get("amount", 50000),
-            }
+                "amount": session.department_fee,
+            },
         )
         return Response({
             "authorization_url": data["data"]["authorization_url"],
