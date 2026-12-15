@@ -309,7 +309,7 @@ class DepartmentFeePaymentTests(TestCase):
         self.assertEqual(response.status_code, 502)
         self.assertFalse(FeePayment.objects.exists())
 
-   def successful_webhook_payload(self, reference="EXISTING-REF-001"):
+    def successful_webhook_payload(self, reference="EXISTING-REF-001"):
         return {
             "event": "charge.success",
             "data": {
