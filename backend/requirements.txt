@@ -19,6 +19,7 @@ pydyf==0.12.1
 PyJWT==2.13.0
 pyphen==0.17.2
 python-decouple==3.8
+requests==2.32.5
 sqlparse==0.5.5
 tinycss2==1.5.1
 tinyhtml5==2.1.0
