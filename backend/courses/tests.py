@@ -15,6 +15,7 @@ from rest_framework.test import APITestCase
 from accounts.models import CustomUser, LecturerProfile, StudentProfile
 from fees.models import FeePayment
 from pgms import urls as project_urls
+from reports.models import AnnualProgressReport
 from results.models import SemesterResultBatch
 from .models import (
     AcademicSession, Course, CourseAllocation, CourseMaterial, Programme,
@@ -153,6 +154,397 @@ class TimetableAPITests(TestCase):
             self.client.get("/api/courses/admin/timetable/").status_code,
             status.HTTP_403_FORBIDDEN,
         )
+
+
+class EnrollmentRulesAPITests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.older_session = AcademicSession.objects.create(
+            name="B Older Session",
+            department_fee="1000.00",
+            start_date=date(2023, 9, 1),
+            end_date=date(2024, 7, 31),
+        )
+        self.previous_session = AcademicSession.objects.create(
+            name="Z Previous Session",
+            department_fee="1000.00",
+            start_date=date(2024, 9, 1),
+            end_date=date(2025, 7, 31),
+        )
+        self.current_session = AcademicSession.objects.create(
+            name="A Current Session",
+            is_current=True,
+            department_fee="1000.00",
+            start_date=date(2025, 9, 1),
+            end_date=date(2026, 7, 31),
+        )
+        self.msc_programme = Programme.objects.create(
+            name="Computer Science MSc",
+            programme_type=Programme.ProgrammeType.MSC,
+            duration_years=2,
+        )
+        self.phd_programme = Programme.objects.create(
+            name="Computer Science PhD",
+            programme_type=Programme.ProgrammeType.PHD,
+            duration_years=4,
+        )
+        self.msc_course = Course.objects.create(
+            code="ENR701",
+            title="MSc Research Methods",
+            credit_units=3,
+            semester=Course.Semester.FIRST,
+            programme=self.msc_programme,
+        )
+        self.phd_course = Course.objects.create(
+            code="ENR901",
+            title="PhD Research Methods",
+            credit_units=3,
+            semester=Course.Semester.FIRST,
+            programme=self.phd_programme,
+        )
+        lecturer_user = CustomUser.objects.create_user(
+            email="enrollment-lecturer@example.com",
+            password="test-password",
+            role=CustomUser.Role.LECTURER,
+            first_name="Enrollment",
+            last_name="Lecturer",
+        )
+        self.lecturer = LecturerProfile.objects.create(
+            user=lecturer_user,
+            staff_id="ENR-L001",
+            status=LecturerProfile.Status.ACTIVE,
+        )
+        self.current_msc_allocation = self._create_allocation(
+            self.msc_course, self.current_session
+        )
+        self.current_phd_allocation = self._create_allocation(
+            self.phd_course, self.current_session
+        )
+        self.previous_msc_allocation = self._create_allocation(
+            self.msc_course, self.previous_session
+        )
+        self.student_number = 0
+
+    def _create_allocation(self, course, session):
+        return CourseAllocation.objects.create(
+            lecturer=self.lecturer,
+            course=course,
+            session=session,
+            semester=Course.Semester.FIRST,
+        )
+
+    def _create_student(self, programme=StudentProfile.Programme.MSC, admission_year=2025):
+        self.student_number += 1
+        user = CustomUser.objects.create_user(
+            email=f"enrollment-student-{self.student_number}@example.com",
+            password="test-password",
+            role=CustomUser.Role.STUDENT,
+            first_name="Enrollment",
+            last_name=f"Student {self.student_number}",
+        )
+        return StudentProfile.objects.create(
+            user=user,
+            programme=programme,
+            matric_number=f"ENR{self.student_number:03}",
+            admission_year=admission_year,
+            status=StudentProfile.Status.ACTIVE,
+        )
+
+    def _approve_current_fee(self, student):
+        return FeePayment.objects.create(
+            student=student,
+            academic_year=self.current_session.name,
+            amount=self.current_session.department_fee,
+            payment_method=FeePayment.PaymentMethod.MANUAL,
+            status=FeePayment.Status.APPROVED,
+        )
+
+    def _create_apr(
+        self,
+        student,
+        session,
+        progression_cleared,
+        apr_status=AnnualProgressReport.Status.COORDINATOR_APPROVED,
+    ):
+        return AnnualProgressReport.objects.create(
+            student=student,
+            session=session,
+            year_of_study=1,
+            research_progress="Progress",
+            training_activities="Training",
+            next_year_plan="Plan",
+            status=apr_status,
+            progression_cleared=progression_cleared,
+        )
+
+    def _enroll(self, student, allocation):
+        self.client.force_authenticate(student.user)
+        return self.client.post(
+            reverse("courses:enroll"),
+            {"allocation": allocation.pk},
+            format="json",
+        )
+
+    def test_available_allocations_only_block_pending_and_approved_enrollments(self):
+        cases = (
+            (Enrollment.Status.REJECTED, False),
+            (Enrollment.Status.PENDING, True),
+            (Enrollment.Status.APPROVED, True),
+        )
+
+        for enrollment_status, expected_already_enrolled in cases:
+            with self.subTest(status=enrollment_status):
+                student = self._create_student()
+                enrollment = Enrollment.objects.create(
+                    student=student,
+                    allocation=self.current_msc_allocation,
+                    status=enrollment_status,
+                )
+                self.client.force_authenticate(student.user)
+
+                response = self.client.get(reverse("courses:available_allocations"))
+
+                self.assertEqual(response.status_code, status.HTTP_200_OK)
+                allocation_data = next(
+                    (
+                        item for item in response.data
+                        if item["id"] == self.current_msc_allocation.pk
+                    ),
+                    None,
+                )
+                self.assertIsNotNone(allocation_data)
+                self.assertEqual(
+                    allocation_data["already_enrolled"],
+                    expected_already_enrolled,
+                )
+                self.assertTrue(Enrollment.objects.filter(pk=enrollment.pk).exists())
+
+    def test_student_cannot_enroll_in_non_current_session(self):
+        student = self._create_student()
+        self._approve_current_fee(student)
+
+        response = self._enroll(student, self.previous_msc_allocation)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            Enrollment.objects.filter(
+                student=student, allocation=self.previous_msc_allocation
+            ).exists()
+        )
+
+    def test_enrollment_is_rejected_when_no_current_session_is_configured(self):
+        self.current_session.is_current = False
+        self.current_session.save(update_fields=["is_current"])
+        student = self._create_student()
+
+        response = self._enroll(student, self.current_msc_allocation)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            response.data["detail"],
+            "No current academic session is configured.",
+        )
+        self.assertFalse(
+            Enrollment.objects.filter(
+                student=student, allocation=self.current_msc_allocation
+            ).exists()
+        )
+
+    def test_enrollment_requires_approved_fee_for_exact_current_session(self):
+        cases = [
+            ("missing", None, None),
+            ("pending current-session fee", self.current_session.name, FeePayment.Status.PENDING),
+            ("rejected current-session fee", self.current_session.name, FeePayment.Status.REJECTED),
+            ("approved fee for another session", self.previous_session.name, FeePayment.Status.APPROVED),
+        ]
+
+        for label, academic_year, fee_status in cases:
+            with self.subTest(case=label):
+                student = self._create_student()
+                if fee_status is not None:
+                    FeePayment.objects.create(
+                        student=student,
+                        academic_year=academic_year,
+                        amount=self.current_session.department_fee,
+                        payment_method=FeePayment.PaymentMethod.MANUAL,
+                        status=fee_status,
+                    )
+
+                response = self._enroll(student, self.current_msc_allocation)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertFalse(
+                    Enrollment.objects.filter(
+                        student=student, allocation=self.current_msc_allocation
+                    ).exists()
+                )
+
+    def test_approved_fee_for_exact_current_session_allows_enrollment(self):
+        student = self._create_student()
+        self._approve_current_fee(student)
+
+        response = self._enroll(student, self.current_msc_allocation)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], Enrollment.Status.PENDING)
+
+    def test_student_cannot_enroll_in_another_programme_type(self):
+        cases = [
+            (
+                "MSc student in PhD course",
+                StudentProfile.Programme.MSC,
+                self.current_phd_allocation,
+            ),
+            (
+                "PhD student in MSc course",
+                StudentProfile.Programme.PHD,
+                self.current_msc_allocation,
+            ),
+        ]
+
+        for label, programme, allocation in cases:
+            with self.subTest(case=label):
+                student = self._create_student(programme=programme)
+                self._approve_current_fee(student)
+
+                response = self._enroll(student, allocation)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertFalse(
+                    Enrollment.objects.filter(student=student, allocation=allocation).exists()
+                )
+
+    def test_continuing_phd_requires_cleared_apr_for_immediate_previous_session(self):
+        cases = [
+            ("no APR", None, None),
+            ("APR only for older session", self.older_session, True),
+            ("immediate previous APR is not cleared", self.previous_session, False),
+        ]
+
+        for label, apr_session, progression_cleared in cases:
+            with self.subTest(case=label):
+                student = self._create_student(
+                    programme=StudentProfile.Programme.PHD,
+                    admission_year=2024,
+                )
+                self._approve_current_fee(student)
+                if apr_session is not None:
+                    self._create_apr(student, apr_session, progression_cleared)
+
+                response = self._enroll(student, self.current_phd_allocation)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                self.assertFalse(
+                    Enrollment.objects.filter(
+                        student=student, allocation=self.current_phd_allocation
+                    ).exists()
+                )
+
+    def test_supervisor_endorsed_apr_cannot_authorize_phd_enrollment(self):
+        student = self._create_student(
+            programme=StudentProfile.Programme.PHD,
+            admission_year=2024,
+        )
+        self._approve_current_fee(student)
+        self._create_apr(
+            student,
+            self.previous_session,
+            progression_cleared=True,
+            apr_status=AnnualProgressReport.Status.SUPERVISOR_ENDORSED,
+        )
+
+        response = self._enroll(student, self.current_phd_allocation)
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertFalse(
+            Enrollment.objects.filter(
+                student=student, allocation=self.current_phd_allocation
+            ).exists()
+        )
+
+    def test_cleared_apr_for_immediate_previous_session_allows_continuing_phd(self):
+        student = self._create_student(
+            programme=StudentProfile.Programme.PHD,
+            admission_year=2024,
+        )
+        self._approve_current_fee(student)
+        self._create_apr(student, self.previous_session, progression_cleared=True)
+
+        response = self._enroll(student, self.current_phd_allocation)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["status"], Enrollment.Status.PENDING)
+
+    def test_first_session_phd_is_exempt_from_previous_session_apr(self):
+        student = self._create_student(
+            programme=StudentProfile.Programme.PHD,
+            admission_year=self.current_session.start_date.year,
+        )
+        self._approve_current_fee(student)
+
+        response = self._enroll(student, self.current_phd_allocation)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(AnnualProgressReport.objects.filter(student=student).exists())
+
+    def test_msc_student_is_not_blocked_by_phd_apr_requirement(self):
+        student = self._create_student(
+            programme=StudentProfile.Programme.MSC,
+            admission_year=2024,
+        )
+        self._approve_current_fee(student)
+
+        response = self._enroll(student, self.current_msc_allocation)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertFalse(AnnualProgressReport.objects.filter(student=student).exists())
+
+    def test_rejected_enrollment_can_be_retried_using_existing_record(self):
+        student = self._create_student()
+        self._approve_current_fee(student)
+        rejected = Enrollment.objects.create(
+            student=student,
+            allocation=self.current_msc_allocation,
+            status=Enrollment.Status.REJECTED,
+            rejection_reason="Please correct the application.",
+        )
+
+        response = self._enroll(student, self.current_msc_allocation)
+
+        self.assertTrue(status.HTTP_200_OK <= response.status_code < status.HTTP_300_MULTIPLE_CHOICES)
+        rejected.refresh_from_db()
+        self.assertEqual(response.data["id"], rejected.pk)
+        self.assertEqual(rejected.status, Enrollment.Status.PENDING)
+        self.assertEqual(rejected.rejection_reason, "")
+        self.assertEqual(
+            Enrollment.objects.filter(
+                student=student, allocation=self.current_msc_allocation
+            ).count(),
+            1,
+        )
+
+    def test_pending_and_approved_enrollments_still_prevent_duplicates(self):
+        for existing_status in (Enrollment.Status.PENDING, Enrollment.Status.APPROVED):
+            with self.subTest(status=existing_status):
+                student = self._create_student()
+                self._approve_current_fee(student)
+                existing = Enrollment.objects.create(
+                    student=student,
+                    allocation=self.current_msc_allocation,
+                    status=existing_status,
+                )
+
+                response = self._enroll(student, self.current_msc_allocation)
+
+                self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+                existing.refresh_from_db()
+                self.assertEqual(existing.status, existing_status)
+                self.assertEqual(
+                    Enrollment.objects.filter(
+                        student=student, allocation=self.current_msc_allocation
+                    ).count(),
+                    1,
+                )
 
 
 class CourseMaterialAPITests(TestCase):

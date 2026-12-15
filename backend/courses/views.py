@@ -13,10 +13,12 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.parsers import MultiPartParser, FormParser
 
+from accounts.models import StudentProfile
 from accounts.permissions import IsAdmin, IsActiveStudent, IsActiveLecturer
 from notifications.utils import notify
 from fees.models import FeePayment
 from .models import AcademicSession, Programme, Course, CourseAllocation, Timetable, Enrollment, CourseMaterial
+from reports.models import AnnualProgressReport
 from .serializers import (
     AcademicSessionSerializer, ProgrammeSerializer, CourseSerializer, CourseAllocationSerializer,
     TimetableSerializer, EnrollmentSerializer, CourseMaterialSerializer,
@@ -83,20 +85,98 @@ class EnrollView(APIView):
 
     def post(self, request):
         allocation_id = request.data.get("allocation")
-        try:
-            allocation = CourseAllocation.objects.get(pk=allocation_id)
-        except CourseAllocation.DoesNotExist:
-            return Response({"detail": "Course allocation not found."}, status=404)
+        profile_id = request.user.student_profile.pk
+        with transaction.atomic():
+            current_session = AcademicSession.objects.select_for_update().filter(
+                is_current=True
+            ).order_by("-start_date", "-pk").first()
+            if current_session is None:
+                return Response(
+                    {"detail": "No current academic session is configured."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-        profile = request.user.student_profile
-        if Enrollment.objects.filter(student=profile, allocation=allocation).exists():
-            return Response({"detail": "Already enrolled."}, status=400)
+            try:
+                allocation = CourseAllocation.objects.select_for_update(
+                    of=("self",)
+                ).select_related(
+                    "course__programme", "session"
+                ).get(pk=allocation_id)
+            except CourseAllocation.DoesNotExist:
+                return Response({"detail": "Course allocation not found."}, status=404)
 
-        enrollment = Enrollment.objects.create(
-            student=profile, allocation=allocation, status=Enrollment.Status.PENDING
-        )
-        serializer = EnrollmentSerializer(enrollment)
-        return Response(serializer.data, status=status.HTTP_201_CREATED)
+            if allocation.session_id != current_session.pk:
+                return Response(
+                    {"detail": "You can only enroll in allocations for the current academic session."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            profile = StudentProfile.objects.select_for_update().get(pk=profile_id)
+
+            if not FeePayment.objects.filter(
+                student=profile,
+                academic_year=current_session.name,
+                status=FeePayment.Status.APPROVED,
+            ).exists():
+                return Response(
+                    {"detail": "An approved fee payment for the current academic session is required."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if profile.programme != allocation.course.programme.programme_type:
+                return Response(
+                    {"detail": "The course programme does not match your student programme."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if (
+                profile.programme == StudentProfile.Programme.PHD
+                and profile.admission_year != current_session.start_date.year
+            ):
+                previous_session = AcademicSession.objects.filter(
+                    start_date__lt=current_session.start_date
+                ).order_by("-start_date", "-pk").first()
+                if previous_session is None:
+                    return Response(
+                        {"detail": "No previous academic session is available for PhD progression."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                if not AnnualProgressReport.objects.filter(
+                    student=profile,
+                    session=previous_session,
+                    status=AnnualProgressReport.Status.COORDINATOR_APPROVED,
+                    progression_cleared=True,
+                ).exists():
+                    return Response(
+                        {"detail": "A cleared APR for the previous academic session is required for PhD enrollment."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+            enrollment = Enrollment.objects.select_for_update().filter(
+                student=profile, allocation=allocation
+            ).first()
+            if enrollment is not None:
+                if enrollment.status != Enrollment.Status.REJECTED:
+                    return Response({"detail": "Already enrolled."}, status=400)
+
+                enrollment.status = Enrollment.Status.PENDING
+                enrollment.rejection_reason = ""
+                enrollment.save(update_fields=["status", "rejection_reason"])
+                return Response(
+                    EnrollmentSerializer(enrollment).data,
+                    status=status.HTTP_200_OK,
+                )
+
+            enrollment = Enrollment.objects.create(
+                student=profile,
+                allocation=allocation,
+                status=Enrollment.Status.PENDING,
+            )
+            return Response(
+                EnrollmentSerializer(enrollment).data,
+                status=status.HTTP_201_CREATED,
+            )
 
 
 class StudentEnrollmentListView(APIView):
@@ -157,7 +237,10 @@ class AvailableAllocationsView(APIView):
             "course", "session", "lecturer__user"
         )
         enrolled_allocation_ids = set(
-            Enrollment.objects.filter(student=request.user.student_profile)
+            Enrollment.objects.filter(
+                student=request.user.student_profile,
+                status__in=(Enrollment.Status.PENDING, Enrollment.Status.APPROVED),
+            )
             .values_list("allocation_id", flat=True)
         )
         serializer = AvailableAllocationSerializer(
