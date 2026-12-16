@@ -576,6 +576,7 @@ class ApproveLecturerView(APIView):
             return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
 
         action = request.data.get('action')
+
         if action == 'approve':
             profile.status = LecturerProfile.Status.ACTIVE
             profile.save()
@@ -586,7 +587,30 @@ class ApproveLecturerView(APIView):
                 notification_type='REGISTRATION',
             )
             return Response({'detail': 'Lecturer approved.'})
+
         elif action == 'reject':
-            profile.status = LecturerProfile.Status.PENDING  # stays pending; admin can note separately
-            return Response({'detail': 'Lecturer approval withheld.'})
+            reason = request.data.get('reason', '')
+            if not isinstance(reason, str):
+                return Response(
+                    {'detail': 'Rejection reason must be text.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            reason = reason.strip()
+
+            profile.status = LecturerProfile.Status.REJECTED
+            profile.registration_note = reason
+            profile.save(update_fields=['status', 'registration_note'])
+
+            notify(
+                recipient=profile.user,
+                title='Lecturer Registration Rejected',
+                message=(
+                    f'Your lecturer registration has been rejected. Reason: {reason}'
+                    if reason else
+                    'Your lecturer registration has been rejected.'
+                ),
+                notification_type='REGISTRATION',
+            )
+            return Response({'detail': 'Lecturer rejected.'})
+
         return Response({'detail': 'Invalid action.'}, status=status.HTTP_400_BAD_REQUEST)

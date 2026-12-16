@@ -1,3 +1,9 @@
+from .views import (
+    AdminUpdateStudentView,
+    ApproveLecturerView,
+    LecturerSupervisedStudentsView,
+    StudentStatusView,
+)
 from datetime import datetime, timedelta
 from unittest.mock import patch
 from urllib.parse import urlsplit
@@ -709,3 +715,130 @@ class StudentStatusTests(AdminAssignSupervisorTests):
 
         self.assertEqual(response.status_code, 200, response.data)
         self.assertIn('access', response.data)
+
+class LecturerRejectionTests(AdminAssignSupervisorTests):
+    def test_rejection_saves_status_reason_and_notifies_lecturer(self):
+        lecturer = self.create_lecturer(
+            'reject@example.com',
+            'STAFF-REJECT-1',
+            is_supervisor=False,
+            status=LecturerProfile.Status.PENDING,
+        )
+        url = reverse('accounts:approve_lecturer', args=[lecturer.pk])
+        request = self.factory.post(
+            url,
+            {'action': 'reject', 'reason': 'Incomplete academic documents.'},
+            format='json',
+        )
+        force_authenticate(request, user=self.admin)
+
+        with patch('accounts.views.notify') as notification:
+            response = ApproveLecturerView.as_view()(request, pk=lecturer.pk)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data['detail'], 'Lecturer rejected.')
+
+        lecturer.refresh_from_db()
+        self.assertEqual(lecturer.status, LecturerProfile.Status.REJECTED)
+        self.assertEqual(lecturer.registration_note, 'Incomplete academic documents.')
+
+        notification.assert_called_once()
+        self.assertEqual(notification.call_args.kwargs['recipient'], lecturer.user)
+        self.assertIn('Incomplete academic documents.', notification.call_args.kwargs['message'])
+
+    def test_invalid_lecturer_action_is_rejected(self):
+        lecturer = self.create_lecturer(
+            'invalid-action@example.com',
+            'STAFF-INVALID-1',
+            is_supervisor=False,
+            status=LecturerProfile.Status.PENDING,
+        )
+        request = self.factory.post(
+            f'/api/accounts/admin/lecturers/{lecturer.pk}/approve/',
+            {'action': 'something-else'},
+            format='json',
+        )
+        force_authenticate(request, user=self.admin)
+
+        with patch('accounts.views.notify') as notification:
+            response = ApproveLecturerView.as_view()(request, pk=lecturer.pk)
+
+        self.assertEqual(response.status_code, 400)
+        lecturer.refresh_from_db()
+        self.assertEqual(lecturer.status, LecturerProfile.Status.PENDING)
+        notification.assert_not_called()
+
+    def test_rejection_requires_text_reason(self):
+        lecturer = self.create_lecturer(
+            'invalid-reason@example.com',
+            'STAFF-INVALID-REASON',
+            is_supervisor=False,
+            status=LecturerProfile.Status.PENDING,
+        )
+
+        for reason in (None, 123):
+            request = self.factory.post(
+                f'/api/accounts/admin/lecturers/{lecturer.pk}/approve/',
+                {'action': 'reject', 'reason': reason},
+                format='json',
+            )
+            force_authenticate(request, user=self.admin)
+
+            with patch('accounts.views.notify') as notification:
+                response = ApproveLecturerView.as_view()(request, pk=lecturer.pk)
+
+            self.assertEqual(response.status_code, 400)
+            notification.assert_not_called()
+
+        lecturer.refresh_from_db()
+        self.assertEqual(lecturer.status, LecturerProfile.Status.PENDING)
+
+    def test_approved_lecturer_can_still_be_approved(self):
+        lecturer = self.create_lecturer(
+            'approve@example.com',
+            'STAFF-APPROVE-1',
+            is_supervisor=False,
+            status=LecturerProfile.Status.PENDING,
+        )
+        request = self.factory.post(
+            f'/api/accounts/admin/lecturers/{lecturer.pk}/approve/',
+            {'action': 'approve'},
+            format='json',
+        )
+        force_authenticate(request, user=self.admin)
+
+        with patch('accounts.views.notify') as notification:
+            response = ApproveLecturerView.as_view()(request, pk=lecturer.pk)
+
+        self.assertEqual(response.status_code, 200)
+        lecturer.refresh_from_db()
+        self.assertEqual(lecturer.status, LecturerProfile.Status.ACTIVE)
+        notification.assert_called_once()
+
+    def test_rejected_lecturer_cannot_login_or_refresh(self):
+        from rest_framework.exceptions import AuthenticationFailed
+        from rest_framework_simplejwt.tokens import RefreshToken
+        from .serializers import PGMSTokenObtainPairSerializer, PGMSTokenRefreshSerializer
+
+        lecturer = self.create_lecturer(
+            'rejected-login@example.com',
+            'STAFF-LOGIN-1',
+            is_supervisor=False,
+            status=LecturerProfile.Status.REJECTED,
+        )
+
+        login = PGMSTokenObtainPairSerializer(
+            data={
+                'email': lecturer.user.email,
+                'password': 'test-password',
+            },
+            context={'request': self.factory.post('/api/auth/login/')},
+        )
+        with self.assertRaises(AuthenticationFailed):
+            login.is_valid()
+
+        refresh = PGMSTokenRefreshSerializer(
+            data={'refresh': str(RefreshToken.for_user(lecturer.user))},
+        )
+        with self.assertRaises(AuthenticationFailed):
+            refresh.is_valid()

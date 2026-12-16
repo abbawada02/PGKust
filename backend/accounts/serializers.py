@@ -12,20 +12,33 @@ STUDENT_INACCESSIBLE_MESSAGES = {
     StudentProfile.Status.SUSPENDED: 'Your account is suspended. Contact the PG Coordinator.',
     StudentProfile.Status.GRADUATED: 'You have graduated and no longer have access to the portal.',
 }
+LECTURER_INACCESSIBLE_MESSAGES = {
+    LecturerProfile.Status.PENDING: 'Your lecturer account is pending approval.',
+    LecturerProfile.Status.REJECTED: 'Your lecturer registration has been rejected. Contact the PG Coordinator.',
+}
 
 
 class PGMSTokenRefreshSerializer(TokenRefreshSerializer):
-    """Stops suspended/graduated students from renewing an existing session."""
+    """Prevents inactive students and lecturers from renewing sessions."""
 
     def validate(self, attrs):
         refresh = self.token_class(attrs['refresh'])
         user_id = refresh.payload.get(api_settings.USER_ID_CLAIM)
-        profile = StudentProfile.objects.filter(user_id=user_id).first()
-        if profile and profile.status != StudentProfile.Status.ACTIVE:
-            code = 'account_pending' if profile.status == StudentProfile.Status.PENDING \
+
+        student = StudentProfile.objects.filter(user_id=user_id).first()
+        if student and student.status != StudentProfile.Status.ACTIVE:
+            code = 'account_pending' if student.status == StudentProfile.Status.PENDING \
                 else 'account_inactive'
             raise AuthenticationFailed(
-                STUDENT_INACCESSIBLE_MESSAGES[profile.status], code=code)
+                STUDENT_INACCESSIBLE_MESSAGES[student.status], code=code)
+
+        lecturer = LecturerProfile.objects.filter(user_id=user_id).first()
+        if lecturer and lecturer.status != LecturerProfile.Status.ACTIVE:
+            code = 'account_pending' if lecturer.status == LecturerProfile.Status.PENDING \
+                else 'account_inactive'
+            raise AuthenticationFailed(
+                LECTURER_INACCESSIBLE_MESSAGES[lecturer.status], code=code)
+
         return super().validate(attrs)
 
 
@@ -35,21 +48,27 @@ class PGMSTokenObtainPairSerializer(TokenObtainPairSerializer):
     def validate(self, attrs):
         if self.username_field == CustomUser.EMAIL_FIELD:
             attrs[self.username_field] = attrs[self.username_field].strip().lower()
+
         data = super().validate(attrs)
         user = self.user
+
         if user.role == CustomUser.Role.STUDENT:
             profile = getattr(user, 'student_profile', None)
             if profile and profile.status != StudentProfile.Status.ACTIVE:
                 code = 'account_pending' if profile.status == StudentProfile.Status.PENDING \
                     else 'account_inactive'
-                raise AuthenticationFailed(STUDENT_INACCESSIBLE_MESSAGES[profile.status], code=code)
+                raise AuthenticationFailed(
+                    STUDENT_INACCESSIBLE_MESSAGES[profile.status], code=code)
+
         elif user.role == CustomUser.Role.LECTURER:
             profile = getattr(user, 'lecturer_profile', None)
-            if profile and profile.status != 'ACTIVE':
+            if profile and profile.status != LecturerProfile.Status.ACTIVE:
+                code = 'account_pending' if profile.status == LecturerProfile.Status.PENDING \
+                    else 'account_inactive'
                 raise AuthenticationFailed(
-                    'Your lecturer account is pending approval.', code='account_pending')
-        return data
+                    LECTURER_INACCESSIBLE_MESSAGES[profile.status], code=code)
 
+        return data
 
 class PasswordResetRequestSerializer(serializers.Serializer):
     email = serializers.EmailField()
