@@ -1,13 +1,15 @@
+import os
 import hashlib
 import hmac
 from django.conf import settings
+from django.http import FileResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.utils.decorators import method_decorator
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser
 
 from accounts.permissions import IsAdmin, IsActiveStudent
@@ -51,6 +53,53 @@ class FeeStatusView(APIView):
             return Response(FeePaymentSerializer(fee).data)
         except FeePayment.DoesNotExist:
             return Response({"academic_year": year, "status": "NOT_PAID"})
+
+
+class FeeReceiptDownloadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk):
+        try:
+            payment = FeePayment.objects.select_related("student__user").get(pk=pk)
+        except FeePayment.DoesNotExist:
+            return Response(
+                {"detail": "Payment not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        user = request.user
+        if user.is_student:
+            student = getattr(user, "student_profile", None)
+            if student is None or not student.is_active or student.pk != payment.student_id:
+                return Response(
+                    {"detail": "You are not authorized to download this receipt."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        elif not user.is_admin_user:
+            return Response(
+                {"detail": "You are not authorized to download this receipt."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not payment.receipt_file or not payment.receipt_file.name:
+            return Response(
+                {"detail": "Receipt file not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            file_handle = payment.receipt_file.open("rb")
+        except (OSError, ValueError):
+            return Response(
+                {"detail": "Receipt file not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return FileResponse(
+            file_handle,
+            as_attachment=True,
+            filename=os.path.basename(payment.receipt_file.name),
+        )
 
 
 class ManualPaymentView(APIView):

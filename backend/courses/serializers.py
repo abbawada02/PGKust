@@ -1,4 +1,5 @@
 from decimal import Decimal
+from django.urls import reverse
 from rest_framework import serializers
 from .models import AcademicSession, Programme, Course, CourseAllocation, Timetable, Enrollment, CourseMaterial
 
@@ -168,6 +169,7 @@ class EnrollmentSerializer(serializers.ModelSerializer):
 class CourseMaterialSerializer(serializers.ModelSerializer):
     course_code = serializers.CharField(source="allocation.course.code", read_only=True)
     course_title = serializers.CharField(source="allocation.course.title", read_only=True)
+    file = serializers.SerializerMethodField()
     file_available = serializers.SerializerMethodField()
     can_delete = serializers.SerializerMethodField()
 
@@ -181,6 +183,11 @@ class CourseMaterialSerializer(serializers.ModelSerializer):
 
     def get_file_available(self, obj):
         return bool(obj.file and obj.file.storage.exists(obj.file.name))
+
+    def get_file(self, obj):
+        if not obj.file or not obj.file.name:
+            return None
+        return reverse("courses:material_download", kwargs={"material_id": obj.pk})
 
     def get_can_delete(self, obj):
         lecturer_profile_id = self.context.get("lecturer_profile_id")

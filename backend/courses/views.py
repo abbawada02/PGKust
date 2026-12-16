@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.generics import ListCreateAPIView, RetrieveUpdateDestroyAPIView
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser
 
 from accounts.permissions import IsAdmin, IsActiveStudent, IsActiveLecturer
@@ -277,6 +278,74 @@ class MaterialListView(APIView):
                     "lecturer_profile_id": getattr(lecturer_profile, "id", None),
                 },
             ).data
+        )
+
+
+class MaterialDownloadView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, material_id):
+        try:
+            material = CourseMaterial.objects.select_related("allocation").get(
+                pk=material_id
+            )
+        except CourseMaterial.DoesNotExist:
+            return Response(
+                {"detail": "Material not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        user = request.user
+        if user.is_student:
+            student = getattr(user, "student_profile", None)
+            if (
+                student is None
+                or not student.is_active
+                or not Enrollment.objects.filter(
+                    student=student,
+                    allocation=material.allocation,
+                    status=Enrollment.Status.APPROVED,
+                ).exists()
+            ):
+                return Response(
+                    {"detail": "You are not authorized to download this material."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        elif user.is_lecturer:
+            lecturer = getattr(user, "lecturer_profile", None)
+            if (
+                lecturer is None
+                or not lecturer.is_active
+                or material.allocation.lecturer_id != lecturer.pk
+            ):
+                return Response(
+                    {"detail": "You are not authorized to download this material."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+        elif not user.is_admin_user:
+            return Response(
+                {"detail": "You are not authorized to download this material."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        if not material.file or not material.file.name:
+            return Response(
+                {"detail": "Material file not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            file_handle = material.file.open("rb")
+        except (OSError, ValueError):
+            return Response(
+                {"detail": "Material file not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        return FileResponse(
+            file_handle,
+            as_attachment=True,
+            filename=os.path.basename(material.file.name),
         )
 
 

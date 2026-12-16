@@ -1,12 +1,11 @@
+import importlib
 from datetime import date
 import tempfile
 
-from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
-from django.urls import clear_url_caches, resolve, reverse
+from django.urls import clear_url_caches, reverse
 from django.test import TestCase
 from rest_framework import status
 from rest_framework.test import APIClient
@@ -20,6 +19,7 @@ from .models import (
     AcademicSession, Course, CourseAllocation, CourseMaterial, Programme,
     Enrollment, Timetable,
 )
+from .serializers import CourseMaterialSerializer
 
 
 class TimetableAPITests(TestCase):
@@ -163,10 +163,7 @@ class CourseMaterialAPITests(TestCase):
         media_settings.enable()
         self.addCleanup(media_settings.disable)
         original_urlpatterns = project_urls.urlpatterns
-        project_urls.urlpatterns = [
-            pattern for pattern in original_urlpatterns
-            if not str(pattern.pattern).startswith("^media/")
-        ] + static(settings.MEDIA_URL, document_root=self.media_directory.name)
+        importlib.reload(project_urls)
         clear_url_caches()
 
         def restore_urlpatterns():
@@ -276,6 +273,174 @@ class CourseMaterialAPITests(TestCase):
             (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
         )
 
+    def test_enrolled_student_can_download_material(self):
+        self.client.force_authenticate(self.enrolled_student.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("attachment", response.get("Content-Disposition", "").lower())
+        self.assertIn("notes.pdf", response.get("Content-Disposition", ""))
+        try:
+            self.assertEqual(
+                b"".join(response.streaming_content),
+                b"%PDF-1.4 test",
+            )
+        finally:
+            response.close()
+
+    def test_anonymous_user_cannot_download_material(self):
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
+
+    def test_unenrolled_student_cannot_download_material(self):
+        self.client.force_authenticate(self.unenrolled_student.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_inactive_student_cannot_download_material(self):
+        self.enrolled_student.status = StudentProfile.Status.SUSPENDED
+        self.enrolled_student.save(update_fields=["status"])
+        self.client.force_authenticate(self.enrolled_student.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_student_without_profile_cannot_download_material(self):
+        user = get_user_model().objects.create_user(
+            email="no-profile@example.com",
+            password="test-password",
+            role=CustomUser.Role.STUDENT,
+        )
+        self.client.force_authenticate(user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_student_enrolled_in_another_allocation_cannot_download_material(self):
+        Enrollment.objects.create(
+            student=self.unenrolled_student,
+            allocation=self.other_allocation,
+            status=Enrollment.Status.APPROVED,
+        )
+        self.client.force_authenticate(self.unenrolled_student.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_assigned_lecturer_can_download_material(self):
+        self.client.force_authenticate(self.lecturer.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("attachment", response.get("Content-Disposition", "").lower())
+        self.assertIn("notes.pdf", response.get("Content-Disposition", ""))
+        try:
+            self.assertEqual(
+                b"".join(response.streaming_content),
+                b"%PDF-1.4 test",
+            )
+        finally:
+            response.close()
+
+    def test_other_lecturer_cannot_download_material(self):
+        self.client.force_authenticate(self.other_lecturer.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_inactive_assigned_lecturer_cannot_download_material(self):
+        self.lecturer.status = LecturerProfile.Status.PENDING
+        self.lecturer.save(update_fields=["status"])
+        self.client.force_authenticate(self.lecturer.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_admin_can_download_material(self):
+        admin = get_user_model().objects.create_user(
+            email="material-admin@example.com",
+            password="test-password",
+            role=CustomUser.Role.ADMIN,
+        )
+        self.client.force_authenticate(admin)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertIn("attachment", response.get("Content-Disposition", "").lower())
+        try:
+            self.assertEqual(
+                b"".join(response.streaming_content),
+                b"%PDF-1.4 test",
+            )
+        finally:
+            response.close()
+
+    def test_nonexistent_material_returns_not_found(self):
+        self.client.force_authenticate(self.enrolled_student.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk + 1000000}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_material_without_available_file_returns_not_found(self):
+        self.material.file.storage.delete(self.material.file.name)
+        self.client.force_authenticate(self.enrolled_student.user)
+        response = self.client.get(
+            f"/api/courses/materials/{self.material.pk}/download/"
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_material_serializer_does_not_expose_raw_media_url(self):
+        serialized = CourseMaterialSerializer(self.material).data
+
+        self.assertNotIn(self.material.file.url, str(serialized))
+
+    def test_material_serializer_uses_protected_url_when_stored_file_is_missing(self):
+        raw_media_url = self.material.file.url
+        self.material.file.storage.delete(self.material.file.name)
+
+        serialized = CourseMaterialSerializer(self.material).data
+
+        self.assertFalse(serialized["file_available"])
+        self.assertEqual(
+            serialized["file"],
+            f"/api/courses/materials/{self.material.pk}/download/",
+        )
+        self.assertNotIn(raw_media_url, str(serialized))
+
+    def test_raw_media_url_cannot_bypass_material_download(self):
+        self.client.force_authenticate(self.enrolled_student.user)
+        response = self.client.get(self.material.file.url)
+
+        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
     def test_lecturer_can_still_upload_material(self):
         self.client.force_authenticate(self.lecturer.user)
         upload = SimpleUploadedFile(
@@ -289,7 +454,10 @@ class CourseMaterialAPITests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["title"], "Week 2 Slides")
         material = CourseMaterial.objects.get(allocation=self.allocation, title="Week 2 Slides")
-        self.assertEqual(response.data["file"], material.file.url)
+        self.assertEqual(
+            response.data["file"],
+            f"/api/courses/materials/{material.id}/download/",
+        )
         self.assertTrue(material.file.storage.exists(material.file.name))
         with material.file.open("rb") as stored_file:
             self.assertEqual(stored_file.read(), b"%PDF-1.4 more test content")
@@ -299,9 +467,11 @@ class CourseMaterialAPITests(TestCase):
         self.assertTrue(returned_material["file_available"])
         self.assertEqual(returned_material["file"], response.data["file"])
 
-        media_response = self.client.get(response.data["file"])
-        media_route = resolve(response.data["file"])
-        self.assertEqual(media_response.status_code, status.HTTP_200_OK, media_route.kwargs)
+        download_url = response.data["file"]
+        self.client.force_authenticate(self.lecturer.user)
+        media_response = self.client.get(download_url)
+        self.assertEqual(media_response.status_code, status.HTTP_200_OK)
+        self.assertIn("attachment", media_response.get("Content-Disposition", "").lower())
         try:
             self.assertEqual(
                 b"".join(media_response.streaming_content),
@@ -309,6 +479,13 @@ class CourseMaterialAPITests(TestCase):
             )
         finally:
             media_response.close()
+
+        self.client.force_authenticate(user=None)
+        unauthenticated_response = self.client.get(download_url)
+        self.assertIn(
+            unauthenticated_response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+        )
 
     def test_missing_stored_file_is_reported_without_deleting_material_record(self):
         self.material.file.storage.delete(self.material.file.name)

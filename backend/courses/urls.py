@@ -13,6 +13,7 @@ urlpatterns = [
     path("available/",                       views.AvailableAllocationsView.as_view(),     name="available_allocations"),
     path("allocations/",                     views.LecturerAllocationListView.as_view(),  name="allocation_list"),
     path("materials/recent/",                views.StudentRecentMaterialsView.as_view(),   name="material_recent"),
+    path("materials/<int:material_id>/download/", views.MaterialDownloadView.as_view(),    name="material_download"),
     path("materials/<int:allocation_pk>/",   views.MaterialListView.as_view(),             name="material_list"),
     path("materials/<int:allocation_pk>/upload/", views.MaterialUploadView.as_view(),      name="material_upload"),
     path("materials/<int:allocation_pk>/<int:material_pk>/", views.MaterialDeleteView.as_view(), name="material_delete"),
