@@ -1,12 +1,14 @@
 import { useState, type FormEvent } from "react";
-import { useNavigate, Link } from "react-router-dom";
-import { isAxiosError } from "axios";
+import { useNavigate, Link, useLocation } from "react-router-dom";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import { useAuth } from "../../context/AuthContext";
 import Alert from "../../components/Alert";
 
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+  const message = (location.state as { message?: string } | null)?.message ?? "";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -22,25 +24,26 @@ export default function LoginPage() {
       else if (user.role === "LECTURER") navigate("/lecturer/dashboard");
       else navigate("/admin/dashboard");
     } catch (err) {
-      const detail = isAxiosError<{ detail?: string }>(err) ? err.response?.data?.detail : undefined;
-      setError(detail || "Invalid email or password.");
+      setError(getApiErrorMessage(err, "Invalid email or password."));
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="min-vh-100 d-flex align-items-center bg-light">
+    <div className="auth-page min-vh-100 d-flex align-items-center">
       <div className="container">
         <div className="row justify-content-center">
           <div className="col-md-5">
-            <div className="card shadow-sm border-0">
-              <div className="card-body p-4">
+            <div className="card auth-card shadow-lg border-0">
+              <div className="card-body p-4 p-lg-5">
                 <div className="text-center mb-4">
-                  <h3 className="fw-bold text-primary">KUST CS PGMS</h3>
-                  <p className="text-muted small">Postgraduate Management System</p>
+                  <img src="/campus-gate.svg" alt="ADUST campus logo" className="school-logo mb-3" />
+                  <h3 className="fw-bold text-primary mb-1">ADUST</h3>
+                  <p className="text-muted small mb-0">Computer Science Postgraduate Management System</p>
                 </div>
                 <Alert message={error} />
+                <Alert type="success" message={message} />
                 <form onSubmit={(e) => void handleSubmit(e)}>
                   <div className="mb-3">
                     <label className="form-label" htmlFor="email">Email Address</label>
@@ -56,6 +59,9 @@ export default function LoginPage() {
                     {loading ? "Signing in…" : "Sign In"}
                   </button>
                 </form>
+                <p className="text-end small mt-2 mb-0">
+                  <Link to="/forgot-password">Forgot password?</Link>
+                </p>
                 <hr />
                 <p className="text-center small mb-0">
                   <Link to="/register/student">Register as Student</Link>
