@@ -13,7 +13,7 @@ class APRSerializer(serializers.ModelSerializer):
             "id", "student", "student_name", "session", "session_name",
             "year_of_study", "research_progress", "training_activities",
             "publications", "issues_concerns", "next_year_plan",
-            "status", "submitted_at",
+            "status", "submitted_at", "supervisor_name",
             "supervisor_comments", "supervisor_endorsed_at",
             "coordinator_comments", "coordinator_approved_at",
             "progression_cleared",
@@ -32,3 +32,18 @@ class APRSerializer(serializers.ModelSerializer):
         if obj.student.supervisor:
             return obj.student.supervisor.user.get_full_name()
         return None
+
+
+class APRUpdateSerializer(serializers.ModelSerializer):
+    year_of_study = serializers.IntegerField(min_value=0, max_value=32767)
+
+    class Meta:
+        model = AnnualProgressReport
+        fields = [
+            "year_of_study",
+            "research_progress",
+            "training_activities",
+            "publications",
+            "issues_concerns",
+            "next_year_plan",
+        ]

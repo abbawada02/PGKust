@@ -2,13 +2,12 @@ from django.utils import timezone
 from django.http import HttpResponse
 from rest_framework.views import APIView
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
 
 from accounts.permissions import IsAdmin, IsActiveStudent, IsActiveLecturer, IsPGCoordinator
 from courses.models import AcademicSession
 from notifications.utils import notify
 from .models import AnnualProgressReport
-from .serializers import APRSerializer
+from .serializers import APRSerializer, APRUpdateSerializer
 
 
 class APRListView(APIView):
@@ -65,6 +64,11 @@ class APRCreateView(APIView):
 
 
 class APRDetailView(APIView):
+    def get_permissions(self):
+        if self.request.method == "PATCH":
+            return [IsActiveStudent()]
+        return super().get_permissions()
+
     def get(self, request, pk):
         try:
             apr = AnnualProgressReport.objects.select_related(
@@ -81,21 +85,34 @@ class APRDetailView(APIView):
         return Response(APRSerializer(apr).data)
 
     def patch(self, request, pk):
-        """Student updates draft APR fields."""
+        """Student updates a draft or rejected APR."""
         try:
-            apr = AnnualProgressReport.objects.get(pk=pk, student=request.user.student_profile)
+            apr = AnnualProgressReport.objects.get(
+                pk=pk,
+                student=request.user.student_profile
+            )
         except AnnualProgressReport.DoesNotExist:
             return Response({"detail": "Not found."}, status=404)
-        if apr.status != AnnualProgressReport.Status.DRAFT:
-            return Response({"detail": "Only DRAFT APRs can be edited."}, status=400)
-        editable_fields = [
-            "year_of_study", "research_progress", "training_activities",
-            "publications", "issues_concerns", "next_year_plan"
-        ]
-        for field in editable_fields:
-            if field in request.data:
-                setattr(apr, field, request.data[field])
-        apr.save()
+
+        if apr.status not in (
+            AnnualProgressReport.Status.DRAFT,
+            AnnualProgressReport.Status.REJECTED,
+        ):
+            return Response(
+                {"detail": "Only DRAFT or REJECTED APRs can be edited."},
+                status=400,
+            )
+
+        serializer = APRUpdateSerializer(apr, data=request.data, partial=True)
+
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=400)
+
+        if apr.status == AnnualProgressReport.Status.REJECTED:
+            apr.status = AnnualProgressReport.Status.DRAFT
+
+        serializer.save()
+
         return Response(APRSerializer(apr).data)
 
 
