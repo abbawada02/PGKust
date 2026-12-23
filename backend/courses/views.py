@@ -126,7 +126,14 @@ class StudentDropEnrollmentView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        enrollment.delete()
+        try:
+            enrollment.delete()
+        except ProtectedError:
+            return Response(
+                {"detail": "This course already has a result and can't be dropped."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 

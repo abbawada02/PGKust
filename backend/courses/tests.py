@@ -15,7 +15,7 @@ from rest_framework.test import APITestCase
 from accounts.models import CustomUser, LecturerProfile, StudentProfile
 from fees.models import FeePayment
 from pgms import urls as project_urls
-from results.models import SemesterResultBatch
+from results.models import Result, SemesterResultBatch
 from .models import (
     AcademicSession, Course, CourseAllocation, CourseMaterial, Programme,
     Enrollment, Timetable,
@@ -79,6 +79,37 @@ class TimetableAPITests(TestCase):
         Enrollment.objects.create(
             student=self.student, allocation=self.allocation, status="APPROVED",
         )
+
+    def test_student_cannot_drop_enrollment_with_existing_result(self):
+        enrollment = Enrollment.objects.get(
+            student=self.student,
+            allocation=self.allocation,
+        )
+
+        batch = SemesterResultBatch.objects.create(
+            session=self.session,
+            semester="FIRST",
+            programme_type="MSC",
+        )
+
+        Result.objects.create(
+            enrollment=enrollment,
+            batch=batch,
+            score="75.00",
+        )
+
+        self.client.force_authenticate(self.student.user)
+
+        response = self.client.delete(
+            reverse("courses:enrollment_drop", kwargs={"pk": enrollment.pk})
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertEqual(
+            response.data["detail"],
+            "This course already has a result and can't be dropped.",
+        )
+        self.assertTrue(Enrollment.objects.filter(pk=enrollment.pk).exists())
 
     def test_admin_can_create_update_list_and_delete_timetable(self):
         self.client.force_authenticate(self.admin)
