@@ -1,7 +1,11 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { isAxiosError } from "axios";
 import { getMyResults, getGPA } from "../../api/results";
+import { downloadTranscript } from "../../api/reports";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
+import { useAuth } from "../../context/AuthContext";
 import type { Result, GPAResponse, SemesterGPA } from "../../types";
 
 const SEMESTER_LABEL: Record<string, string> = {
@@ -15,9 +19,11 @@ function semesterKey(sessionName: string, semester: string) {
 
 function classificationBadge(classification: string) {
   const map: Record<string, string> = {
-    Distinction: "success",
-    Merit: "primary",
-    Pass: "warning",
+    "First Class": "success",
+    "Second Class Upper": "info",
+    "Second Class Lower": "primary",
+    "Third Class": "warning",
+    Pass: "secondary",
     Fail: "danger",
   };
   return map[classification] ?? "secondary";
@@ -53,19 +59,52 @@ function TrendArrow({ current, previous }: { current: number; previous: number |
 }
 
 export default function StudentResultsPage() {
+  const { user } = useAuth();
   const [results, setResults] = useState<Result[]>([]);
   const [gpaData, setGpaData] = useState<GPAResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [downloadingTranscript, setDownloadingTranscript] = useState(false);
+  const [transcriptError, setTranscriptError] = useState("");
 
   useEffect(() => {
     Promise.all([
       getMyResults().then(({ data }) => setResults(data)),
       getGPA().then(({ data }) => setGpaData(data)),
     ])
-      .catch(() => setError("Failed to load your results."))
+      .catch((err: unknown) => setError(getApiErrorMessage(err, "Failed to load your results.")))
       .finally(() => setLoading(false));
   }, []);
+
+  async function handleDownloadTranscript() {
+    setDownloadingTranscript(true);
+    setTranscriptError("");
+    try {
+      const { data, headers } = await downloadTranscript();
+      const disposition = headers["content-disposition"];
+      const profile = user?.profile;
+      const matricNumber = profile && "matric_number" in profile ? profile.matric_number : null;
+      const filename = disposition?.match(/filename="?([^";]+)"?/i)?.[1]
+        ?? (matricNumber ? `transcript_${matricNumber}.pdf` : null);
+      if (!filename) throw new Error("Transcript filename is unavailable.");
+      const url = URL.createObjectURL(data);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      setTranscriptError(
+        isAxiosError(err) && err.response?.status === 503
+          ? "Transcript PDF generation is temporarily unavailable. Please try again later."
+          : "Could not download your transcript. Please try again."
+      );
+    } finally {
+      setDownloadingTranscript(false);
+    }
+  }
 
   if (loading) return <LoadingSpinner />;
   if (error) return (
@@ -91,13 +130,27 @@ export default function StudentResultsPage() {
     <div className="container py-4" style={{ maxWidth: 900 }}>
       <div className="d-flex justify-content-between align-items-center mb-4">
         <div>
-          <h4 className="fw-bold mb-0">Academic Progression</h4>
-          <p className="text-muted small mb-0">
+          <h4 className="fw-bold mb-0 text-white">Academic Progression</h4>
+          <p className="text-white small mb-0">
             Approved results only — semester by semester, with GPA and CGPA
           </p>
         </div>
-        <Link to="/student/dashboard" className="btn btn-outline-secondary btn-sm">← Dashboard</Link>
+        <div className="d-flex gap-2">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleDownloadTranscript}
+            disabled={downloadingTranscript}
+          >
+            {downloadingTranscript ? "Preparing transcript…" : "Download transcript (PDF)"}
+          </button>
+          <Link to="/student/dashboard" className="btn btn-outline-secondary btn-sm text-white">← Dashboard</Link>
+        </div>
       </div>
+
+      {transcriptError && (
+        <div className="alert alert-warning py-2" role="alert">{transcriptError}</div>
+      )}
 
       {results.length === 0 ? (
         <div className="alert alert-info">
@@ -127,10 +180,10 @@ export default function StudentResultsPage() {
                   </div>
                   <div className="col-md-3">
                     <div className="text-muted small text-uppercase mb-1">Graduation Standing</div>
-                    {cgpa >= 2.5 ? (
-                      <span className="badge bg-success fs-6">✓ On Track (≥ 2.50)</span>
+                    {cgpa >= 1.0 ? (
+                      <span className="badge bg-success fs-6">✓ On Track (≥ 1.00)</span>
                     ) : (
-                      <span className="badge bg-danger fs-6">Below 2.50 minimum</span>
+                      <span className="badge bg-danger fs-6">Below 1.00 minimum</span>
                     )}
                   </div>
                 </div>

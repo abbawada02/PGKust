@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
-import { getMyAllocations, getMaterials, uploadMaterial, downloadMaterial } from "../../api/courses";
+import { deleteMaterial, getMyAllocations, getMaterials, uploadMaterial } from "../../api/courses";
+import { getApiErrorMessage } from "../../api/errorMessage";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import type { CourseAllocation, CourseMaterial } from "../../types";
 
@@ -24,10 +25,14 @@ export default function LecturerMaterialsPage() {
   const [pageError, setPageError] = useState("");
 
   const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const [uploadSuccess, setUploadSuccess] = useState("");
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [deleteError, setDeleteError] = useState("");
+  const [deleteSuccess, setDeleteSuccess] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -39,7 +44,7 @@ export default function LecturerMaterialsPage() {
       }),
       getMaterials(pk).then(({ data }) => setMaterials(data)),
     ])
-      .catch(() => setPageError("Failed to load course data."))
+      .catch((err: unknown) => setPageError(getApiErrorMessage(err, "Failed to load course data.")))
       .finally(() => setLoading(false));
   }, [pk]);
 
@@ -53,16 +58,34 @@ export default function LecturerMaterialsPage() {
       const fd = new FormData();
       fd.append("file", file);
       fd.append("title", title.trim() || file.name);
+      fd.append("description", description.trim());
       const { data } = await uploadMaterial(pk, fd);
       setMaterials((prev) => [data, ...prev]);
       setTitle("");
+      setDescription("");
       setFile(null);
       if (fileRef.current) fileRef.current.value = "";
       setUploadSuccess("Material uploaded successfully.");
-    } catch {
-      setUploadError("Upload failed. Check file type and size (max 20 MB).");
+    } catch (error: unknown) {
+      setUploadError(getApiErrorMessage(error, "Upload could not be completed. Please try again."));
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleDelete(material: CourseMaterial) {
+    if (!window.confirm(`Delete "${material.title}"? This will permanently remove the uploaded file.`)) return;
+    setDeletingId(material.id);
+    setDeleteError("");
+    setDeleteSuccess("");
+    try {
+      await deleteMaterial(pk, material.id);
+      setMaterials((previous) => previous.filter((item) => item.id !== material.id));
+      setDeleteSuccess("Material deleted successfully.");
+    } catch (err: unknown) {
+      setDeleteError(getApiErrorMessage(err, "Could not delete this material. Please try again."));
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -77,10 +100,7 @@ export default function LecturerMaterialsPage() {
   return (
     <div className="container py-4" style={{ maxWidth: 800 }}>
       <nav aria-label="breadcrumb" className="mb-3">
-        <ol className="breadcrumb">
-          <li className="breadcrumb-item"><Link to="/lecturer/dashboard">Dashboard</Link></li>
-          <li className="breadcrumb-item active">Course Materials</li>
-        </ol>
+       <h4 className="fw-bold mb-0 text-white">Course Materials</h4>
       </nav>
 
       <div className="card border-0 shadow-sm mb-4">
@@ -113,6 +133,16 @@ export default function LecturerMaterialsPage() {
               />
             </div>
             <div className="mb-3">
+              <label className="form-label">Description <span className="text-muted small">(optional)</span></label>
+              <textarea
+                className="form-control"
+                rows={3}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Add details about this material"
+              />
+            </div>
+            <div className="mb-3">
               <label className="form-label">File <span className="text-danger">*</span></label>
               <input
                 ref={fileRef}
@@ -135,11 +165,14 @@ export default function LecturerMaterialsPage() {
       </div>
 
       {/* Materials List */}
+      {deleteError && <div className="alert alert-danger py-2" role="alert">{deleteError}</div>}
+      {deleteSuccess && <div className="alert alert-success py-2" role="status">{deleteSuccess}</div>}
       <div className="card border-0 shadow-sm">
         <div className="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
           <span>Uploaded Materials</span>
           <span className="badge bg-secondary">{materials.length}</span>
         </div>
+        {deleteError && <div className="alert alert-danger m-3 mb-0">{deleteError}</div>}
         {materials.length === 0 ? (
           <div className="card-body text-center text-muted py-4">
             No materials uploaded yet for this course.
@@ -147,26 +180,45 @@ export default function LecturerMaterialsPage() {
         ) : (
           <ul className="list-group list-group-flush">
             {materials.map((m) => (
-              <li
-                key={m.id}
-                className="list-group-item d-flex justify-content-between align-items-center py-3"
-              >
+              <li key={m.id} className="list-group-item d-flex justify-content-between align-items-center py-3 gap-3">
                 <div>
                   <span className="me-2 fs-5">{fileIcon(m.file)}</span>
                   <span className="fw-semibold">{m.title}</span>
+                  {m.description && (
+                    <div className="text-muted small ms-4" style={{ whiteSpace: "pre-wrap" }}>
+                      {m.description}
+                    </div>
+                  )}
                   <div className="text-muted small ms-4">
                     Uploaded {new Date(m.uploaded_at).toLocaleDateString("en-GB", {
                       day: "numeric", month: "short", year: "numeric",
                     })}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-outline-primary"
-                  onClick={() => { downloadMaterial(m).catch(() => alert("Download failed.")); }}
-                >
-                  Download
-                </button>
+                <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                  {m.file_available ? (
+                    <a
+                      href={m.file}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-sm btn-outline-primary"
+                    >
+                      Download
+                    </a>
+                  ) : (
+                    <span className="text-danger small">File missing from media storage</span>
+                  )}
+                  {m.can_delete && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-outline-danger"
+                      disabled={deletingId !== null}
+                      onClick={() => void handleDelete(m)}
+                    >
+                      {deletingId === m.id ? "Deleting…" : "Delete"}
+                    </button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
