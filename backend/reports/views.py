@@ -201,37 +201,94 @@ class APRCoordinatorApproveView(APIView):
         return Response({"detail": "Invalid action."}, status=400)
 
 
+
 class TranscriptView(APIView):
-    """GET /api/reports/transcript/  — student downloads their transcript as PDF."""
+    """GET /api/reports/transcript/ — student downloads their transcript as PDF."""
     permission_classes = [IsActiveStudent]
 
     def get(self, request):
         try:
             from weasyprint import HTML
-        except ImportError:
+        except (ImportError, OSError):
             return Response({"detail": "PDF generation unavailable."}, status=503)
 
-        from results.models import SemesterResultBatch, SemesterGPA, CumulativeGPA, Result
-        from results.serializers import ResultSerializer, SemesterGPASerializer, CumulativeGPASerializer
+        from results.models import (
+            SemesterResultBatch,
+            SemesterGPA,
+            CumulativeGPA,
+            Result,
+        )
         from django.template.loader import render_to_string
 
         profile = request.user.student_profile
+
         results = Result.objects.filter(
             enrollment__student=profile,
             batch__status=SemesterResultBatch.Status.APPROVED,
-        ).select_related("enrollment__allocation__course", "batch__session")
+        ).select_related(
+            "enrollment__allocation__course",
+            "batch__session",
+        ).order_by(
+            "batch__session__start_date",
+            "batch__session__name",
+            "batch__semester",
+            "enrollment__allocation__course__code",
+        )
+
+        semester_gpas = SemesterGPA.objects.filter(
+            student=profile
+        ).select_related("session")
+
+        semester_gpas_by_key = {
+            (gpa.session_id, gpa.semester): gpa
+            for gpa in semester_gpas
+        }
+
+        semesters = []
+        semesters_by_key = {}
+
+        for result in results:
+            semester_key = (
+                result.batch.session_id,
+                result.batch.semester,
+            )
+
+            semester = semesters_by_key.get(semester_key)
+
+            if semester is None:
+                semester = {
+                    "session": result.batch.session,
+                    "semester": result.batch.semester,
+                    "results": [],
+                    "gpa": semester_gpas_by_key.get(semester_key),
+                }
+                semesters_by_key[semester_key] = semester
+                semesters.append(semester)
+
+            semester["results"].append(result)
 
         try:
             cgpa = CumulativeGPA.objects.get(student=profile)
         except CumulativeGPA.DoesNotExist:
             cgpa = None
 
+        generated_at = timezone.now()
+
         html_string = render_to_string("reports/transcript.html", {
             "student": profile,
             "results": results,
+            "semesters": semesters,
             "cgpa": cgpa,
+            "generated_at": generated_at,
         })
-        pdf = HTML(string=html_string).write_pdf()
+
+        try:
+            pdf = HTML(string=html_string).write_pdf()
+        except (ImportError, OSError):
+            return Response({"detail": "PDF generation unavailable."}, status=503)
+
         response = HttpResponse(pdf, content_type="application/pdf")
-        response["Content-Disposition"] = f'attachment; filename="transcript_{profile.matric_number}.pdf"'
+        response["Content-Disposition"] = (
+            f'attachment; filename="transcript_{profile.matric_number}.pdf"'
+        )
         return response
