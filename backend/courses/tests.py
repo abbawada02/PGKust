@@ -258,7 +258,7 @@ class CourseMaterialAPITests(TestCase):
         self.client.force_authenticate(self.unenrolled_student.user)
         response = self.client.get(f"/api/courses/materials/{self.allocation.id}/")
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
-        self.assertEqual(response.data["detail"], "You are not enrolled in this course.")
+        self.assertEqual(response.data["errors"]["detail"], "You are not enrolled in this course.")
 
     def test_rejected_fee_payment_does_not_block_access(self):
         FeePayment.objects.create(
@@ -749,7 +749,7 @@ class AdminAcademicCrudTests(APITestCase):
 
         session_delete = self.client.delete(reverse("courses:admin_session_detail", args=[session.pk]))
         self.assertEqual(session_delete.status_code, status.HTTP_409_CONFLICT)
-        self.assertIn("referenced", session_delete.data["detail"])
+        self.assertIn("referenced", session_delete.data["errors"]["detail"])
         self.assertTrue(AcademicSession.objects.filter(pk=session.pk).exists())
         self.assertTrue(SemesterResultBatch.objects.filter(pk=result_batch.pk).exists())
         self.assertTrue(Enrollment.objects.filter(pk=enrollment.pk).exists())
@@ -769,7 +769,7 @@ class AdminAcademicCrudTests(APITestCase):
         self.assertTrue(FeePayment.objects.filter(academic_year="2026/2028").exists())
         session_delete = self.client.delete(reverse("courses:admin_session_detail", args=[session.pk]))
         self.assertEqual(session_delete.status_code, status.HTTP_409_CONFLICT)
-        self.assertIn("fee payments", session_delete.data["detail"])
+        self.assertIn("fee payments", session_delete.data["errors"]["detail"])
 
         programme_delete = self.client.delete(reverse("courses:admin_programme_detail", args=[programme.pk]))
         self.assertEqual(programme_delete.status_code, status.HTTP_409_CONFLICT)

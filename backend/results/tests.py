@@ -358,13 +358,13 @@ class ResultWorkflowTests(TestCase):
 		self.assertEqual(response.status_code, 400)
 		self.batch.refresh_from_db()
 		self.assertEqual(self.batch.status, SemesterResultBatch.Status.PENDING)
-		self.assertEqual(response.data["progress"]["missing_course_count"], 2)
+		self.assertEqual(response.data["errors"]["progress"]["missing_course_count"], 2)
 		self.assertEqual(
-			{item["status"] for item in response.data["progress"]["courses"]},
+			{item["status"] for item in response.data["errors"]["progress"]["courses"]},
 			{"COMPLETE", "NOT_UPLOADED"},
 		)
 		self.assertEqual(
-			{item["course_code"] for item in response.data["outstanding_courses"]},
+			{item["course_code"] for item in response.data["errors"]["outstanding_courses"]},
 			{self.allocations[1].course.code, self.allocations[2].course.code},
 		)
 
@@ -463,7 +463,7 @@ class ResultWorkflowTests(TestCase):
 		response = self.approve()
 		self.assertEqual(response.status_code, 400)
 		progress = next(
-			course for course in response.data["progress"]["courses"]
+			course for course in response.data["errors"]["progress"]["courses"]
 			if course["allocation"] == self.allocations[0].id
 		)
 		self.assertEqual(progress["result_count"], 1)
@@ -486,8 +486,8 @@ class ResultWorkflowTests(TestCase):
 		self.assertEqual(self.approve().status_code, 200)
 		response = self.upload_json(self.lecturers[0], self.allocations[0].enrollments.get(), score="80")
 		self.assertEqual(response.status_code, 409)
-		self.assertIn("approved", response.data["detail"].lower())
-		self.assertIn("read-only", response.data["detail"].lower())
+		self.assertIn("approved", response.data["errors"]["detail"].lower())
+		self.assertIn("read-only", response.data["errors"]["detail"].lower())
 		self.assertEqual(Result.objects.get(enrollment=self.allocations[0].enrollments.get()).score, Decimal("70.00"))
 
 	def test_lecturer_cannot_add_or_delete_results_after_approval(self):
@@ -619,7 +619,7 @@ class ResultWorkflowTests(TestCase):
 
 		response = self.upload_json(self.lecturers[0], enrollment)
 		self.assertEqual(response.status_code, 400)
-		self.assertIn("approved enrollments", response.data["detail"])
+		self.assertIn("approved enrollments", response.data["errors"]["detail"])
 		self.assertFalse(Result.objects.filter(enrollment=enrollment).exists())
 
 	def test_student_gpa_endpoint_returns_gpa_and_cgpa_after_approval(self):
@@ -693,7 +693,7 @@ class ResultWorkflowTests(TestCase):
 		workbook.active.cell(row=8, column=1, value="CSC999")
 		response = self.upload_workbook(allocation.lecturer, allocation, workbook)
 		self.assertEqual(response.status_code, 400)
-		self.assertIn("Wrong course", response.data["detail"])
+		self.assertIn("Wrong course", response.data["errors"]["detail"])
 
 	def test_approved_batch_rejects_excel_upload(self):
 		allocation = self.allocations[0]
@@ -704,7 +704,7 @@ class ResultWorkflowTests(TestCase):
 		self.batch.save()
 		response = self.upload_workbook(allocation.lecturer, allocation, workbook)
 		self.assertEqual(response.status_code, 409)
-		self.assertIn("approved", response.data["detail"].lower())
+		self.assertIn("approved", response.data["errors"]["detail"].lower())
 		self.assertEqual(Result.objects.filter(batch=self.batch).count(), 0)
 
 
@@ -849,7 +849,7 @@ class IncomingResultWorkflowTests(TestCase):
 		self.assertEqual(response.status_code, 400)
 		self.batch.refresh_from_db()
 		self.assertEqual(self.batch.status, SemesterResultBatch.Status.PENDING)
-		self.assertEqual(response.data["progress"]["missing_course_count"], 2)
+		self.assertEqual(response.data["errors"]["progress"]["missing_course_count"], 2)
 
 	def test_all_required_courses_submitted_allows_approval(self):
 		for lecturer, allocation in zip(self.lecturers, self.allocations):
@@ -865,7 +865,7 @@ class IncomingResultWorkflowTests(TestCase):
 		self.assertEqual(self.approve().status_code, 200)
 		response = self.upload_json(self.lecturers[0], self.allocations[0].enrollments.get(), score="80")
 		self.assertEqual(response.status_code, 409)
-		self.assertIn("approved", response.data["detail"].lower())
+		self.assertIn("approved", response.data["errors"]["detail"].lower())
 
 	def test_only_approved_results_contribute_to_gpa(self):
 		enrollment = self.allocations[0].enrollments.get()
@@ -937,7 +937,7 @@ class IncomingResultWorkflowTests(TestCase):
 		workbook.active.cell(row=8, column=1, value="CSC999")
 		response = self.upload_workbook(allocation.lecturer, allocation, workbook)
 		self.assertEqual(response.status_code, 400)
-		self.assertIn("Wrong course", response.data["detail"])
+		self.assertIn("Wrong course", response.data["errors"]["detail"])
 
 	def test_approved_batch_rejects_excel_upload(self):
 		allocation = self.allocations[0]
@@ -948,7 +948,7 @@ class IncomingResultWorkflowTests(TestCase):
 		self.batch.save()
 		response = self.upload_workbook(allocation.lecturer, allocation, workbook)
 		self.assertEqual(response.status_code, 409)
-		self.assertIn("approved", response.data["detail"].lower())
+		self.assertIn("approved", response.data["errors"]["detail"].lower())
 
 
 class IncomingGradingEngineBoundaryTests(TestCase):

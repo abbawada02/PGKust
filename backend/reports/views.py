@@ -4,6 +4,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
+from pgms.responses import error_response
+
 from accounts.permissions import IsAdmin, IsActiveStudent, IsActiveLecturer, IsPGCoordinator
 from courses.models import AcademicSession
 from notifications.utils import notify
@@ -39,15 +41,15 @@ class APRCreateView(APIView):
     def post(self, request):
         profile = request.user.student_profile
         if not profile.is_phd:
-            return Response({"detail": "Only PhD students can submit APRs."}, status=403)
+            return error_response({"detail": "Only PhD students can submit APRs."}, status_code=403)
 
         try:
             session = AcademicSession.objects.get(is_current=True)
         except AcademicSession.DoesNotExist:
-            return Response({"detail": "No active academic session."}, status=400)
+            return error_response({"detail": "No active academic session."}, status_code=400)
 
         if AnnualProgressReport.objects.filter(student=profile, session=session).exists():
-            return Response({"detail": "APR already exists for this session."}, status=400)
+            return error_response({"detail": "APR already exists for this session."}, status_code=400)
 
         data = request.data.copy()
         apr = AnnualProgressReport.objects.create(
@@ -71,13 +73,13 @@ class APRDetailView(APIView):
                 "student__user", "session", "student__supervisor__user"
             ).get(pk=pk)
         except AnnualProgressReport.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
         # Access control
         if request.user.is_student and apr.student != request.user.student_profile:
-            return Response({"detail": "Forbidden."}, status=403)
+            return error_response({"detail": "Forbidden."}, status_code=403)
         if request.user.is_lecturer:
             if apr.student.supervisor != request.user.lecturer_profile:
-                return Response({"detail": "Forbidden."}, status=403)
+                return error_response({"detail": "Forbidden."}, status_code=403)
         return Response(APRSerializer(apr).data)
 
     def patch(self, request, pk):
@@ -85,9 +87,9 @@ class APRDetailView(APIView):
         try:
             apr = AnnualProgressReport.objects.get(pk=pk, student=request.user.student_profile)
         except AnnualProgressReport.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
         if apr.status != AnnualProgressReport.Status.DRAFT:
-            return Response({"detail": "Only DRAFT APRs can be edited."}, status=400)
+            return error_response({"detail": "Only DRAFT APRs can be edited."}, status_code=400)
         editable_fields = [
             "year_of_study", "research_progress", "training_activities",
             "publications", "issues_concerns", "next_year_plan"
@@ -109,10 +111,10 @@ class APRSubmitView(APIView):
                 "student__supervisor__user"
             ).get(pk=pk, student=request.user.student_profile)
         except AnnualProgressReport.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
 
         if apr.status != AnnualProgressReport.Status.DRAFT:
-            return Response({"detail": "APR must be in DRAFT to submit."}, status=400)
+            return error_response({"detail": "APR must be in DRAFT to submit."}, status_code=400)
 
         apr.status = AnnualProgressReport.Status.SUBMITTED
         apr.submitted_at = timezone.now()
@@ -138,10 +140,10 @@ class APRSupervisorEndorseView(APIView):
                 "student__user", "student__supervisor"
             ).get(pk=pk, student__supervisor=request.user.lecturer_profile)
         except AnnualProgressReport.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
 
         if apr.status != AnnualProgressReport.Status.SUBMITTED:
-            return Response({"detail": "APR must be SUBMITTED to endorse."}, status=400)
+            return error_response({"detail": "APR must be SUBMITTED to endorse."}, status_code=400)
 
         apr.status = AnnualProgressReport.Status.SUPERVISOR_ENDORSED
         apr.supervisor_comments = request.data.get("comments", "")
@@ -170,10 +172,10 @@ class APRCoordinatorApproveView(APIView):
                 "student__user", "student__supervisor__user"
             ).get(pk=pk)
         except AnnualProgressReport.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
 
         if apr.status != AnnualProgressReport.Status.SUPERVISOR_ENDORSED:
-            return Response({"detail": "APR must be SUPERVISOR_ENDORSED."}, status=400)
+            return error_response({"detail": "APR must be SUPERVISOR_ENDORSED."}, status_code=400)
 
         action = request.data.get("action")
         if action == "approve":
@@ -198,7 +200,7 @@ class APRCoordinatorApproveView(APIView):
             notify(apr.student.user, "APR Not Approved",
                    f"Your APR was not approved: {apr.coordinator_comments}", "APR")
             return Response({"detail": "APR rejected."})
-        return Response({"detail": "Invalid action."}, status=400)
+        return error_response({"detail": "Invalid action."}, status_code=400)
 
 
 class TranscriptView(APIView):
@@ -209,7 +211,7 @@ class TranscriptView(APIView):
         try:
             from weasyprint import HTML
         except ImportError:
-            return Response({"detail": "PDF generation unavailable."}, status=503)
+            return error_response({"detail": "PDF generation unavailable."}, status_code=503)
 
         from results.models import SemesterResultBatch, SemesterGPA, CumulativeGPA, Result
         from results.serializers import ResultSerializer, SemesterGPASerializer, CumulativeGPASerializer

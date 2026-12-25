@@ -15,6 +15,7 @@ from rest_framework.parsers import MultiPartParser, FormParser
 
 from accounts.permissions import IsAdmin, IsActiveStudent, IsActiveLecturer
 from notifications.utils import notify
+from pgms.responses import error_response
 from fees.models import FeePayment
 from .models import AcademicSession, Programme, Course, CourseAllocation, Timetable, Enrollment, CourseMaterial
 from .serializers import (
@@ -31,7 +32,7 @@ class CurrentSessionView(APIView):
         try:
             session = AcademicSession.objects.get(is_current=True)
         except AcademicSession.DoesNotExist:
-            return Response({"detail": "No active academic session."}, status=404)
+            return error_response({"detail": "No active academic session."}, status_code=404)
         return Response(AcademicSessionSerializer(session).data)
 
 
@@ -86,11 +87,11 @@ class EnrollView(APIView):
         try:
             allocation = CourseAllocation.objects.get(pk=allocation_id)
         except CourseAllocation.DoesNotExist:
-            return Response({"detail": "Course allocation not found."}, status=404)
+            return error_response({"detail": "Course allocation not found."}, status_code=404)
 
         profile = request.user.student_profile
         if Enrollment.objects.filter(student=profile, allocation=allocation).exists():
-            return Response({"detail": "Already enrolled."}, status=400)
+            return error_response({"detail": "Already enrolled."}, status_code=400)
 
         enrollment = Enrollment.objects.create(
             student=profile, allocation=allocation, status=Enrollment.Status.PENDING
@@ -118,12 +119,12 @@ class StudentDropEnrollmentView(APIView):
                 pk=pk, student=request.user.student_profile
             )
         except Enrollment.DoesNotExist:
-            return Response({"detail": "Enrollment not found."}, status=404)
+            return error_response({"detail": "Enrollment not found."}, status_code=404)
 
         if enrollment.status != Enrollment.Status.APPROVED:
-            return Response(
+            return error_response(
                 {"detail": "Only approved enrollments can be dropped."},
-                status=status.HTTP_400_BAD_REQUEST,
+                status_code=status.HTTP_400_BAD_REQUEST,
             )
 
         enrollment.delete()
@@ -176,17 +177,17 @@ class MaterialUploadView(APIView):
                 pk=allocation_pk, lecturer=request.user.lecturer_profile
             )
         except CourseAllocation.DoesNotExist:
-            return Response({"detail": "Allocation not found."}, status=404)
+            return error_response({"detail": "Allocation not found."}, status_code=404)
 
         upload = request.FILES.get("file")
         if not upload:
-            return Response({"detail": "No file provided."}, status=400)
+            return error_response({"detail": "No file provided."}, status_code=400)
 
         ext = os.path.splitext(upload.name)[1].lower()
         if ext not in settings.ALLOWED_MATERIAL_EXTENSIONS:
-            return Response({"detail": f"File type {ext} not allowed."}, status=400)
+            return error_response({"detail": f"File type {ext} not allowed."}, status_code=400)
         if upload.size > settings.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
-            return Response({"detail": "File too large."}, status=400)
+            return error_response({"detail": "File too large."}, status_code=400)
 
         material = CourseMaterial.objects.create(
             allocation=allocation,
@@ -196,9 +197,9 @@ class MaterialUploadView(APIView):
             description=request.data.get("description", "").strip(),
         )
         if not material.file or not material.file.storage.exists(material.file.name):
-            return Response(
+            return error_response(
                 {"detail": "The uploaded file was not saved to media storage. Please retry the upload."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
         return Response(
             CourseMaterialSerializer(
@@ -216,15 +217,15 @@ class MaterialDeleteView(APIView):
         try:
             material = CourseMaterial.objects.select_related("uploader").get(pk=material_pk)
         except CourseMaterial.DoesNotExist:
-            return Response({"detail": "Material not found."}, status=status.HTTP_404_NOT_FOUND)
+            return error_response({"detail": "Material not found."}, status_code=status.HTTP_404_NOT_FOUND)
 
         if material.uploader_id != request.user.lecturer_profile.id:
-            return Response(
+            return error_response(
                 {"detail": "You can only delete materials that you uploaded."},
-                status=status.HTTP_403_FORBIDDEN,
+                status_code=status.HTTP_403_FORBIDDEN,
             )
         if material.allocation_id != allocation_pk:
-            return Response({"detail": "Material not found."}, status=status.HTTP_404_NOT_FOUND)
+            return error_response({"detail": "Material not found."}, status_code=status.HTTP_404_NOT_FOUND)
 
         storage = material.file.storage
         file_name = material.file.name
@@ -239,9 +240,9 @@ class MaterialDeleteView(APIView):
             logger.exception(
                 "Failed to delete course material %s and its uploaded file.", material_pk
             )
-            return Response(
+            return error_response(
                 {"detail": "The material could not be deleted. Please try again."},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -252,20 +253,20 @@ class MaterialListView(APIView):
         try:
             allocation = CourseAllocation.objects.get(pk=allocation_pk)
         except CourseAllocation.DoesNotExist:
-            return Response({"detail": "Allocation not found."}, status=404)
+            return error_response({"detail": "Allocation not found."}, status_code=404)
 
         if request.user.is_student:
             profile = getattr(request.user, "student_profile", None)
             if profile is None or not profile.is_active:
-                return Response({"detail": "Your student profile is not active."}, status=403)
+                return error_response({"detail": "Your student profile is not active."}, status_code=403)
             if not Enrollment.objects.filter(
                 student=profile, allocation=allocation, status="APPROVED"
             ).exists():
-                return Response({"detail": "You are not enrolled in this course."}, status=403)
+                return error_response({"detail": "You are not enrolled in this course."}, status_code=403)
         elif request.user.is_lecturer:
             lecturer = getattr(request.user, "lecturer_profile", None)
             if lecturer is None or not lecturer.is_active or allocation.lecturer_id != lecturer.id:
-                return Response({"detail": "You are not the lecturer for this course."}, status=403)
+                return error_response({"detail": "You are not the lecturer for this course."}, status_code=403)
 
         materials = CourseMaterial.objects.filter(allocation=allocation)
         lecturer_profile = getattr(request.user, "lecturer_profile", None)
@@ -316,7 +317,7 @@ class LecturerAllocationStudentExportView(APIView):
                 "course", "session", "lecturer__user"
             ).get(pk=allocation_pk, lecturer=request.user.lecturer_profile)
         except CourseAllocation.DoesNotExist:
-            return Response({"detail": "Allocation not found."}, status=404)
+            return error_response({"detail": "Allocation not found."}, status_code=404)
 
         enrollments = Enrollment.objects.filter(allocation=allocation).select_related(
             "student__user"
@@ -349,7 +350,7 @@ class AdminAllocateCourseView(APIView):
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=400)
+        return error_response(serializer.errors, status_code=400)
 
 
 class AdminAcademicListCreateView(ListCreateAPIView):
@@ -364,7 +365,7 @@ class AdminAcademicDetailView(RetrieveUpdateDestroyAPIView):
         instance = self.get_object()
         blocker = self.get_external_deletion_blocker(instance)
         if blocker:
-            return Response({"detail": blocker}, status=status.HTTP_409_CONFLICT)
+            return error_response({"detail": blocker}, status_code=status.HTTP_409_CONFLICT)
         try:
             self.perform_destroy(instance)
         except ProtectedError as exc:
@@ -374,7 +375,7 @@ class AdminAcademicDetailView(RetrieveUpdateDestroyAPIView):
             detail = "Cannot delete this record while it is referenced"
             if references:
                 detail += " by " + ", ".join(references)
-            return Response({"detail": detail + "."}, status=status.HTTP_409_CONFLICT)
+            return error_response({"detail": detail + "."}, status_code=status.HTTP_409_CONFLICT)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def get_external_deletion_blocker(self, instance):
@@ -508,7 +509,7 @@ class AdminTimetableCreateView(APIView):
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data, status=status.HTTP_201_CREATED)
-        return Response(serializer.errors, status=400)
+        return error_response(serializer.errors, status_code=400)
 
 
 class AdminTimetableDetailView(APIView):
@@ -527,17 +528,17 @@ class AdminTimetableDetailView(APIView):
     def patch(self, request, pk):
         timetable = self.get_object(pk)
         if timetable is None:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
         serializer = TimetableSerializer(timetable, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data)
-        return Response(serializer.errors, status=400)
+        return error_response(serializer.errors, status_code=400)
 
     def delete(self, request, pk):
         timetable = self.get_object(pk)
         if timetable is None:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
         timetable.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -559,7 +560,7 @@ class AdminApproveEnrollmentView(APIView):
         try:
             enrollment = Enrollment.objects.select_related("student__user").get(pk=pk)
         except Enrollment.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
 
         action = request.data.get("action")
         if action == "approve":
@@ -576,4 +577,4 @@ class AdminApproveEnrollmentView(APIView):
                    f"Your enrollment in {enrollment.allocation.course.title} was not approved.",
                    "ENROLLMENT")
             return Response({"detail": "Enrollment rejected."})
-        return Response({"detail": "Invalid action."}, status=400)
+        return error_response({"detail": "Invalid action."}, status_code=400)

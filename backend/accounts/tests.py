@@ -417,7 +417,7 @@ class AccountSecurityAndProfileTests(APITestCase):
             format='json',
         )
         self.assertEqual(weak.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('new_password', weak.data)
+        self.assertIn('new_password', weak.data['errors'])
 
     def test_authenticated_password_change_validates_current_password_and_revokes_refresh(self):
         refresh = RefreshToken.for_user(self.user)
@@ -464,7 +464,7 @@ class AccountSecurityAndProfileTests(APITestCase):
         self.client.force_authenticate(self.user)
         response = self.client.post(self.change_password_url, payload, format='json')
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn('new_password', response.data)
+        self.assertIn('new_password', response.data['errors'])
 
     def test_profile_get_and_patch_only_expose_and_update_permitted_self_fields(self):
         self.client.force_authenticate(self.user)

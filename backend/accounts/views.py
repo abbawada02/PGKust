@@ -1,4 +1,4 @@
-﻿from django.db import transaction
+from django.db import transaction
 from django.db.models import Q
 from django.conf import settings
 from django.contrib.auth.tokens import default_token_generator
@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from rest_framework import status
 from rest_framework.views import APIView
 from rest_framework.response import Response
+from pgms.responses import error_response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 from rest_framework_simplejwt.tokens import RefreshToken
@@ -52,7 +53,7 @@ def _notify_admins(title, message, link=''):
 
 
 class LoginView(TokenObtainPairView):
-    """POST /api/auth/login/  — returns access + refresh tokens.
+    """POST /api/auth/login/  � returns access + refresh tokens.
 
     Rejects pending students/lecturers (see PGMSTokenObtainPairSerializer).
     """
@@ -61,23 +62,23 @@ class LoginView(TokenObtainPairView):
 
 
 class RefreshView(TokenRefreshView):
-    """POST /api/auth/refresh/ — rejects suspended/graduated students."""
+    """POST /api/auth/refresh/ � rejects suspended/graduated students."""
     serializer_class = PGMSTokenRefreshSerializer
 
 
 class LogoutView(APIView):
-    """POST /api/auth/logout/  — blacklists the refresh token."""
+    """POST /api/auth/logout/  � blacklists the refresh token."""
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
         refresh_token = request.data.get('refresh')
         if not refresh_token:
-            return Response({'detail': 'Refresh token required.'}, status=status.HTTP_400_BAD_REQUEST)
+            return error_response({'detail': 'Refresh token required.'})
         try:
             token = RefreshToken(refresh_token)
             token.blacklist()
         except TokenError:
-            return Response({'detail': 'Token is invalid or expired.'}, status=status.HTTP_400_BAD_REQUEST)
+            return error_response({'detail': 'Token is invalid or expired.'})
         return Response({'detail': 'Successfully logged out.'}, status=status.HTTP_200_OK)
 
 
@@ -87,9 +88,13 @@ class MeView(APIView):
 
     def get(self, request):
         profile = getattr(request.user, 'student_profile', None) if request.user.is_student else None
+
         if profile and profile.status != StudentProfile.Status.ACTIVE:
-            return Response({'detail': STUDENT_INACCESSIBLE_MESSAGES[profile.status]},
-                            status=status.HTTP_403_FORBIDDEN)
+            return error_response(
+                {'detail': STUDENT_INACCESSIBLE_MESSAGES[profile.status]},
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
         serializer = UserMeSerializer(request.user)
         return Response(serializer.data)
 
@@ -97,11 +102,12 @@ class MeView(APIView):
         serializer = SelfProfileUpdateSerializer(
             request.user, data=request.data, partial=True
         )
+
         if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            return error_response(serializer.errors)
+
         serializer.save()
         return Response(UserMeSerializer(request.user).data)
-
 
 class ForgotPasswordView(APIView):
     permission_classes = [AllowAny]
@@ -109,7 +115,7 @@ class ForgotPasswordView(APIView):
     def post(self, request):
         serializer = PasswordResetRequestSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            return error_response(serializer.errors)
 
         email = serializer.validated_data['email']
         try:
@@ -165,22 +171,20 @@ class ResetPasswordView(APIView):
             user_id = force_str(urlsafe_base64_decode(uidb64))
             user = CustomUser.objects.get(pk=user_id, is_active=True)
         except (TypeError, ValueError, OverflowError, UnicodeDecodeError, CustomUser.DoesNotExist):
-            return Response(
-                {'detail': 'This password reset link is invalid or has expired.'},
-                status=status.HTTP_400_BAD_REQUEST,
+            return error_response(
+                {'detail': 'This password reset link is invalid or has expired.'}
             )
 
         if not default_token_generator.check_token(user, token):
-            return Response(
-                {'detail': 'This password reset link is invalid or has expired.'},
-                status=status.HTTP_400_BAD_REQUEST,
+            return error_response(
+                {'detail': 'This password reset link is invalid or has expired.'}
             )
 
         serializer = PasswordResetConfirmSerializer(
             data=request.data, context={'user': user}
         )
         if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+            return error_response(serializer.errors)
 
         with transaction.atomic():
             user.set_password(serializer.validated_data['new_password'])
@@ -197,8 +201,7 @@ class ChangePasswordView(APIView):
             data=request.data, context={'request': request}
         )
         if not serializer.is_valid():
-            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
+            return error_response(serializer.errors)
         with transaction.atomic():
             user = serializer.save()
             _invalidate_user_refresh_tokens(user)
@@ -207,7 +210,7 @@ class ChangePasswordView(APIView):
         })
 
 class AdminDashboardStatsView(APIView):
-    """GET /api/accounts/admin/dashboard-stats/ — counts for the admin overview."""
+    """GET /api/accounts/admin/dashboard-stats/ � counts for the admin overview."""
     permission_classes = [IsAdmin]
 
     def get(self, request):
@@ -229,8 +232,7 @@ class StudentRegisterView(APIView):
     def post(self, request):
         serializer = StudentRegistrationSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response({'success': False, 'errors': serializer.errors},
-                            status=status.HTTP_400_BAD_REQUEST)
+            return error_response(serializer.errors)
         data = serializer.validated_data
         with transaction.atomic():
             user = CustomUser.objects.create_user(
@@ -266,8 +268,7 @@ class LecturerRegisterView(APIView):
     def post(self, request):
         serializer = LecturerRegistrationSerializer(data=request.data)
         if not serializer.is_valid():
-            return Response({'success': False, 'errors': serializer.errors},
-                            status=status.HTTP_400_BAD_REQUEST)
+            return error_response(serializer.errors)
         data = serializer.validated_data
         with transaction.atomic():
             user = CustomUser.objects.create_user(
@@ -306,9 +307,8 @@ class AllStudentsView(APIView):
         if status_param:
             status_param = status_param.upper()
             if status_param not in StudentProfile.Status.values:
-                return Response(
-                    {'status': 'Invalid status.'},
-                    status=status.HTTP_400_BAD_REQUEST,
+                return error_response(
+                    {'status': 'Invalid status.'}
                 )
             qs = qs.filter(status=status_param)
         search = request.query_params.get('search', '').strip()
@@ -336,7 +336,10 @@ class AdminStudentReviewView(APIView):
                 'user', 'supervisor__user'
             ).get(pk=pk)
         except StudentProfile.DoesNotExist:
-            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                {'detail': 'Not found.'},
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
         return Response(AdminStudentReviewSerializer(profile).data)
 
 
@@ -352,23 +355,38 @@ class PendingStudentsView(APIView):
 
 
 class AdminUpdateStudentView(APIView):
-    """PATCH /api/accounts/admin/students/<pk>/  — edit name, contact, matric no., programme, year."""
+    """PATCH /api/accounts/admin/students/<pk>/  � edit name, contact, matric no., programme, year."""
     permission_classes = [IsAdmin]
 
     def patch(self, request, pk):
         try:
-            profile = StudentProfile.objects.select_related('user', 'supervisor__user').get(pk=pk)
+            profile = StudentProfile.objects.select_related(
+                'user', 'supervisor__user'
+            ).get(pk=pk)
         except StudentProfile.DoesNotExist:
-            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
-        serializer = AdminUpdateStudentSerializer(profile, data=request.data, partial=True)
-        if not serializer.is_valid():
-            return Response({'success': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                {'detail': 'Not found.'},
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
+
         previous_supervisor = profile.supervisor
+
+        serializer = AdminUpdateStudentSerializer(
+            profile, data=request.data, partial=True
+        )
+        if not serializer.is_valid():
+            return error_response(
+                serializer.errors,
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
         serializer.save()
         current_supervisor = profile.supervisor
+
         if previous_supervisor != current_supervisor:
             student_name = profile.user.get_full_name()
             programme = profile.get_programme_display()
+
             if current_supervisor:
                 supervisor_message = (
                     f'You have been assigned as the academic supervisor for {student_name} '
@@ -386,7 +404,7 @@ class AdminUpdateStudentView(APIView):
                     f'supervisor. Contact: {current_supervisor.user.email}'
                 )
                 if current_supervisor.user.phone_number:
-                    student_message += f' · {current_supervisor.user.phone_number}'
+                    student_message += f' - {current_supervisor.user.phone_number}'
                 student_title = 'Academic Supervisor Assigned'
             else:
                 student_message = (
@@ -402,6 +420,7 @@ class AdminUpdateStudentView(APIView):
                 notification_type='SUPERVISOR',
                 link='/student/dashboard',
             )
+
             if previous_supervisor:
                 notify(
                     recipient=previous_supervisor.user,
@@ -411,11 +430,11 @@ class AdminUpdateStudentView(APIView):
                     notification_type='SUPERVISOR',
                     link='/lecturer/dashboard',
                 )
+
         return Response(StudentProfileSerializer(profile).data)
 
-
 class LecturerSupervisedStudentsView(APIView):
-    """GET /api/accounts/lecturer/students/ — students assigned to the lecturer."""
+    """GET /api/accounts/lecturer/students/ � students assigned to the lecturer."""
     permission_classes = [IsActiveLecturer]
 
     def get(self, request):
@@ -427,15 +446,17 @@ class LecturerSupervisedStudentsView(APIView):
 
 
 class ApproveStudentView(APIView):
-    """POST /api/accounts/admin/students/<pk>/approve/  — action: approve | reject"""
+    """POST /api/accounts/admin/students/<pk>/approve/  � action: approve | reject"""
     permission_classes = [IsAdmin]
 
     def post(self, request, pk):
         try:
             profile = StudentProfile.objects.select_related('user').get(pk=pk)
         except StudentProfile.DoesNotExist:
-            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
-
+            return error_response(
+                {'detail': 'Not found.'},
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
         action = request.data.get('action')
         if action == 'approve':
             profile.status = StudentProfile.Status.ACTIVE
@@ -457,12 +478,13 @@ class ApproveStudentView(APIView):
                 notification_type='REGISTRATION',
             )
             return Response({'detail': 'Student rejected.'})
-        return Response({'detail': 'Invalid action. Use approve or reject.'},
-                        status=status.HTTP_400_BAD_REQUEST)
+        return error_response(
+            {'detail': 'Invalid action. Use approve or reject.'}
+        )
 
 
 class StudentStatusView(APIView):
-    """POST /api/accounts/admin/students/<pk>/status/ — action: reactivate | graduate | suspend"""
+    """POST /api/accounts/admin/students/<pk>/status/ � action: reactivate | graduate | suspend"""
     permission_classes = [IsAdmin]
 
     TRANSITIONS = {
@@ -490,17 +512,23 @@ class StudentStatusView(APIView):
         try:
             profile = StudentProfile.objects.select_related('user').get(pk=pk)
         except StudentProfile.DoesNotExist:
-            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                {'detail': 'Not found.'},
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
         transition = self.TRANSITIONS.get(request.data.get('action'))
         if transition is None:
-            return Response({'detail': 'Invalid action. Use reactivate, graduate or suspend.'},
-                            status=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                {'detail': 'Invalid action. Use reactivate, graduate or suspend.'},
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
         allowed_from, new_status, title, message = transition
         if profile.status not in allowed_from:
-            return Response(
-                {'detail': f'Cannot do this for a student whose status is {profile.status}.'},
-                status=status.HTTP_400_BAD_REQUEST)
+            return error_response(
+                {'detail': f'Cannot do this for a student whose status is {profile.status}.'}
+            )
 
         profile.status = new_status
         profile.save(update_fields=['status'])
@@ -519,9 +547,8 @@ class AllLecturersView(APIView):
         if status_param:
             status_param = status_param.upper()
             if status_param not in LecturerProfile.Status.values:
-                return Response(
-                    {'status': 'Invalid status.'},
-                    status=status.HTTP_400_BAD_REQUEST,
+                return error_response(
+                    {'status': 'Invalid status.'}
                 )
             qs = qs.filter(status=status_param)
         search = request.query_params.get('search', '').strip()
@@ -550,17 +577,20 @@ class PendingLecturersView(APIView):
 
 
 class AdminUpdateLecturerView(APIView):
-    """PATCH /api/accounts/admin/lecturers/<pk>/  — edit name, contact, staff ID, specialization."""
+    """PATCH /api/accounts/admin/lecturers/<pk>/  � edit name, contact, staff ID, specialization."""
     permission_classes = [IsAdmin]
 
     def patch(self, request, pk):
         try:
             profile = LecturerProfile.objects.select_related('user').get(pk=pk)
         except LecturerProfile.DoesNotExist:
-            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                {'detail': 'Not found.'},
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
         serializer = AdminUpdateLecturerSerializer(profile, data=request.data, partial=True)
         if not serializer.is_valid():
-            return Response({'success': False, 'errors': serializer.errors}, status=status.HTTP_400_BAD_REQUEST)
+            return error_response(serializer.errors)
         serializer.save()
         return Response(LecturerProfileSerializer(profile).data)
 
@@ -573,7 +603,10 @@ class ApproveLecturerView(APIView):
         try:
             profile = LecturerProfile.objects.select_related('user').get(pk=pk)
         except LecturerProfile.DoesNotExist:
-            return Response({'detail': 'Not found.'}, status=status.HTTP_404_NOT_FOUND)
+            return error_response(
+                {'detail': 'Not found.'},
+                status_code=status.HTTP_404_NOT_FOUND,
+            )
 
         action = request.data.get('action')
         if action == 'approve':
@@ -589,4 +622,6 @@ class ApproveLecturerView(APIView):
         elif action == 'reject':
             profile.status = LecturerProfile.Status.PENDING  # stays pending; admin can note separately
             return Response({'detail': 'Lecturer approval withheld.'})
-        return Response({'detail': 'Invalid action.'}, status=status.HTTP_400_BAD_REQUEST)
+        return error_response(
+            {'detail': 'Invalid action.'}
+        )

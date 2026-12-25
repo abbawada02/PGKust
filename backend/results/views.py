@@ -14,6 +14,7 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from accounts.permissions import IsAdmin, IsActiveStudent, IsActiveLecturer, IsPGCoordinator
 from courses.models import Enrollment, CourseAllocation
 from notifications.utils import notify
+from pgms.responses import error_response
 from .models import SemesterResultBatch, Result, SemesterGPA, CumulativeGPA
 from .signals import recompute_gpa_for_batch
 from .services import get_batch_progress
@@ -73,7 +74,7 @@ class LecturerResultUploadView(APIView):
         batch_id = request.data.get("batch")
         results_data = request.data.get("results", [])
         if not isinstance(results_data, list):
-            return Response({"detail": "Results must be provided as a list."}, status=400)
+            return error_response({"detail": "Results must be provided as a list."}, status_code=400)
 
         errors = []
         created = 0
@@ -81,16 +82,17 @@ class LecturerResultUploadView(APIView):
             try:
                 batch = SemesterResultBatch.objects.select_for_update().get(pk=batch_id)
             except SemesterResultBatch.DoesNotExist:
-                return Response({"detail": "Batch not found."}, status=404)
+                return error_response({"detail": "Batch not found."}, status_code=404)
 
             if batch.status == SemesterResultBatch.Status.APPROVED:
-                return Response({
-                    "detail": "This batch has already been approved and is read-only."
-                }, status=status.HTTP_409_CONFLICT)
+                return error_response(
+                    {"detail": "This batch has already been approved and is read-only."},
+                    status_code=status.HTTP_409_CONFLICT,
+                )
 
             for item in results_data:
                 if not isinstance(item, dict):
-                    return Response({"detail": "Each result entry must be an object."}, status=400)
+                    return error_response({"detail": "Each result entry must be an object."}, status_code=400)
                 try:
                     enrollment = Enrollment.objects.select_related(
                         "allocation__course__programme", "allocation__session"
@@ -99,15 +101,15 @@ class LecturerResultUploadView(APIView):
                     continue
                 allocation = enrollment.allocation
                 if allocation.lecturer_id != request.user.lecturer_profile.id:
-                    return Response({"detail": "You can only upload results for your own allocation."}, status=403)
+                    return error_response({"detail": "You can only upload results for your own allocation."}, status_code=403)
                 if enrollment.status != Enrollment.Status.APPROVED:
-                    return Response({"detail": "Results can only be uploaded for approved enrollments."}, status=400)
+                    return error_response({"detail": "Results can only be uploaded for approved enrollments."}, status_code=400)
                 if not (
                     allocation.session_id == batch.session_id
                     and allocation.semester == batch.semester
                     and allocation.course.programme.programme_type == batch.programme_type
                 ):
-                    return Response({"detail": "The enrollment does not belong to this result batch."}, status=400)
+                    return error_response({"detail": "The enrollment does not belong to this result batch."}, status_code=400)
 
             for item in results_data:
                 s = ResultUploadSerializer(data=item)
@@ -148,7 +150,7 @@ class ScoreSheetTemplateView(APIView):
                 "course__programme", "session"
             ).get(pk=allocation_pk, lecturer=request.user.lecturer_profile)
         except CourseAllocation.DoesNotExist:
-            return Response({"detail": "Allocation not found."}, status=404)
+            return error_response({"detail": "Allocation not found."}, status_code=404)
 
         enrollments = Enrollment.objects.filter(
             allocation=allocation, status="APPROVED"
@@ -223,35 +225,38 @@ class LecturerResultExcelUploadView(APIView):
                 "course__programme", "session"
             ).get(pk=allocation_pk, lecturer=request.user.lecturer_profile)
         except CourseAllocation.DoesNotExist:
-            return Response({"detail": "Allocation not found."}, status=404)
+            return error_response({"detail": "Allocation not found."}, status_code=404)
 
         upload = request.FILES.get("file")
         if not upload:
-            return Response({"detail": "No file provided."}, status=400)
+            return error_response({"detail": "No file provided."}, status_code=400)
         if not upload.name.lower().endswith(".xlsx"):
-            return Response({"detail": "Only .xlsx score sheets are accepted."}, status=400)
+            return error_response({"detail": "Only .xlsx score sheets are accepted."}, status_code=400)
 
         try:
             wb = load_workbook(upload, data_only=True)
         except Exception:
-            return Response({"detail": "Could not read the Excel file. Is it a valid .xlsx?"}, status=400)
+            return error_response({"detail": "Could not read the Excel file. Is it a valid .xlsx?"}, status_code=400)
         ws = wb.active
 
         metadata = [str(ws.cell(row=row, column=1).value or "").strip() for row in range(1, 9)]
         if not any(course_code in line for line in metadata for course_code in [allocation.course.code]):
-            return Response({
-                "detail": f"Wrong course in score sheet. Expected course {allocation.course.code}."
-            }, status=400)
+            return error_response(
+                {"detail": f"Wrong course in score sheet. Expected course {allocation.course.code}."},
+                status_code=400,
+            )
         session_line = next((line for line in metadata if line.lower().startswith("session:")), "")
         if allocation.session.name not in session_line:
-            return Response({
-                "detail": f"Wrong academic session in score sheet. Expected {allocation.session.name}."
-            }, status=400)
+            return error_response(
+                {"detail": f"Wrong academic session in score sheet. Expected {allocation.session.name}."},
+                status_code=400,
+            )
         semester_label = allocation.get_semester_display().lower()
         if semester_label not in session_line.lower():
-            return Response({
-                "detail": f"Wrong semester in score sheet. Expected {allocation.get_semester_display()}."
-            }, status=400)
+            return error_response(
+                {"detail": f"Wrong semester in score sheet. Expected {allocation.get_semester_display()}."},
+                status_code=400,
+            )
 
         # Locate the column-header row ("#", "Registration No.", "Name", "CA", "Exam")
         header_row = None
@@ -269,10 +274,10 @@ class LecturerResultExcelUploadView(APIView):
                         col_map["exam"] = col
                 break
         if header_row is None or {"reg", "ca", "exam"} - set(col_map):
-            return Response(
+            return error_response(
                 {"detail": "Score sheet format not recognised. Use the downloaded template "
                            "(columns: #, Registration No., Name, CA, Exam)."},
-                status=400,
+                status_code=400,
             )
 
         enrollment_map = {
@@ -299,9 +304,10 @@ class LecturerResultExcelUploadView(APIView):
         with transaction.atomic():
             batch = SemesterResultBatch.objects.select_for_update().get(pk=batch.pk)
             if batch.status == SemesterResultBatch.Status.APPROVED:
-                return Response({
-                    "detail": "This batch has already been approved and is read-only."
-                }, status=status.HTTP_409_CONFLICT)
+                return error_response(
+                    {"detail": "This batch has already been approved and is read-only."},
+                    status_code=status.HTTP_409_CONFLICT,
+                )
             if batch.status == SemesterResultBatch.Status.REJECTED:
                 # A corrected upload sends the batch back to the coordinator's queue.
                 batch.status = SemesterResultBatch.Status.PENDING
@@ -385,7 +391,7 @@ class BatchListView(APIView):
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data, status=201)
-        return Response(serializer.errors, status=400)
+        return error_response(serializer.errors, status_code=400)
 
 
 class ApproveBatchView(APIView):
@@ -399,11 +405,11 @@ class ApproveBatchView(APIView):
             try:
                 batch = SemesterResultBatch.objects.select_for_update().get(pk=pk)
             except SemesterResultBatch.DoesNotExist:
-                return Response({"detail": "Not found."}, status=404)
+                return error_response({"detail": "Not found."}, status_code=404)
 
             if action == "approve":
                 if batch.status != SemesterResultBatch.Status.PENDING:
-                    return Response({"detail": "Only pending batches can be approved."}, status=400)
+                    return error_response({"detail": "Only pending batches can be approved."}, status_code=400)
                 progress = get_batch_progress(batch)
                 missing = [course for course in progress["courses"] if not course["submitted"]]
                 if not progress["expected_course_count"] or missing:
@@ -418,16 +424,19 @@ class ApproveBatchView(APIView):
                         }
                         for course in missing
                     ]
-                    return Response({
-                        "detail": (
-                            "Cannot approve this batch until every course with approved "
-                            "enrollments has submitted all required results."
-                            if progress["expected_course_count"]
-                            else "Cannot approve this batch because it has no course allocations."
-                        ),
-                        "progress": progress,
-                        "outstanding_courses": outstanding,
-                    }, status=400)
+                    return error_response(
+                        {
+                            "detail": (
+                                "Cannot approve this batch until every course with approved "
+                                "enrollments has submitted all required results."
+                                if progress["expected_course_count"]
+                                else "Cannot approve this batch because it has no course allocations."
+                            ),
+                            "progress": progress,
+                            "outstanding_courses": outstanding,
+                        },
+                        status_code=400,
+                    )
                 batch.status = SemesterResultBatch.Status.APPROVED
                 batch.coordinator_comment = comment
                 batch.approved_at = timezone.now()
@@ -438,13 +447,13 @@ class ApproveBatchView(APIView):
                 recompute_gpa_for_batch(batch)
             elif action == "reject":
                 if batch.status != SemesterResultBatch.Status.PENDING:
-                    return Response({"detail": "Only pending batches can be rejected."}, status=400)
+                    return error_response({"detail": "Only pending batches can be rejected."}, status_code=400)
                 batch.status = SemesterResultBatch.Status.REJECTED
                 batch.coordinator_comment = comment
                 batch.save(update_fields=["status", "coordinator_comment"])
                 return Response({"detail": "Batch rejected."})
             else:
-                return Response({"detail": "Invalid action."}, status=400)
+                return error_response({"detail": "Invalid action."}, status_code=400)
 
         # Notify only after approval and GPA publication have committed.
         results = Result.objects.filter(batch=batch).select_related(

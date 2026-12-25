@@ -2,6 +2,8 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated
 
+from pgms.responses import error_response
+
 from .models import Notification
 from .serializers import NotificationSerializer
 
@@ -20,7 +22,7 @@ class MarkReadView(APIView):
         try:
             n = Notification.objects.get(pk=pk, recipient=request.user)
         except Notification.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
         n.mark_read()
         return Response({"detail": "Marked as read."})
 

@@ -12,6 +12,7 @@ from rest_framework.parsers import MultiPartParser, FormParser
 
 from accounts.permissions import IsAdmin, IsActiveStudent
 from notifications.utils import notify
+from pgms.responses import error_response
 from .models import FeePayment
 from .serializers import FeePaymentSerializer
 
@@ -65,14 +66,14 @@ class ManualPaymentView(APIView):
             academic_year=year,
             status__in=[FeePayment.Status.APPROVED, FeePayment.Status.PENDING],
         ).exists():
-            return Response(
+            return error_response(
                 {"detail": "A payment record already exists for this year."},
-                status=400
+                status_code=400
             )
 
         receipt = request.FILES.get("receipt")
         if not receipt:
-            return Response({"detail": "Receipt file is required."}, status=400)
+            return error_response({"detail": "Receipt file is required."}, status_code=400)
 
         fee = FeePayment.objects.create(
             student=request.user.student_profile,
@@ -97,7 +98,7 @@ class InitiateOnlinePaymentView(APIView):
             academic_year=year,
             status=FeePayment.Status.APPROVED,
         ).exists():
-            return Response({"detail": "Fee already paid for this year."}, status=400)
+            return error_response({"detail": "Fee already paid for this year."}, status_code=400)
 
         amount_kobo = int(request.data.get("amount", 50000)) * 100
         payload = {
@@ -117,7 +118,7 @@ class InitiateOnlinePaymentView(APIView):
         )
         data = resp.json()
         if not data.get("status"):
-            return Response({"detail": "Paystack initialization failed."}, status=502)
+            return error_response({"detail": "Paystack initialization failed."}, status_code=502)
         # Store a pending record
         FeePayment.objects.update_or_create(
             student=request.user.student_profile,
@@ -148,7 +149,7 @@ class PaystackWebhookView(APIView):
             settings.PAYSTACK_SECRET_KEY.encode(), body, hashlib.sha512
         ).hexdigest()
         if not hmac.compare_digest(signature, expected):
-            return Response(status=400)
+            return error_response({"detail": "Invalid webhook signature."}, status_code=400)
 
         payload = request.data
         if payload.get("event") != "charge.success":
@@ -190,7 +191,7 @@ class AdminApproveFeeView(APIView):
         try:
             fee = FeePayment.objects.select_related("student__user").get(pk=pk)
         except FeePayment.DoesNotExist:
-            return Response({"detail": "Not found."}, status=404)
+            return error_response({"detail": "Not found."}, status_code=404)
 
         action = request.data.get("action")
         if action == "approve":
@@ -215,4 +216,4 @@ class AdminApproveFeeView(APIView):
                 "FEE",
             )
             return Response({"detail": "Fee rejected."})
-        return Response({"detail": "Invalid action."}, status=400)
+        return error_response({"detail": "Invalid action."}, status_code=400)
