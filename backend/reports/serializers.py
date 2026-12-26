@@ -13,7 +13,7 @@ class APRSerializer(serializers.ModelSerializer):
             "id", "student", "student_name", "session", "session_name",
             "year_of_study", "research_progress", "training_activities",
             "publications", "issues_concerns", "next_year_plan",
-            "status", "submitted_at",
+            "status", "submitted_at", "supervisor_name",
             "supervisor_comments", "supervisor_endorsed_at",
             "coordinator_comments", "coordinator_approved_at",
             "progression_cleared",

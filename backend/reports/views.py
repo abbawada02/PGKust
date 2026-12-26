@@ -33,36 +33,138 @@ class APRListView(APIView):
 
 
 class APRCreateView(APIView):
-    """POST /api/reports/apr/  — PhD student creates a draft APR."""
+    """POST /api/reports/apr/ - PhD student creates a draft APR."""
     permission_classes = [IsActiveStudent]
 
     def post(self, request):
         profile = request.user.student_profile
+
         if not profile.is_phd:
-            return Response({"detail": "Only PhD students can submit APRs."}, status=403)
+            return Response(
+                {"detail": "Only PhD students can submit APRs."},
+                status=403,
+            )
 
-        try:
-            session = AcademicSession.objects.get(is_current=True)
-        except AcademicSession.DoesNotExist:
-            return Response({"detail": "No active academic session."}, status=400)
+        current_session = (
+            AcademicSession.objects
+            .filter(is_current=True)
+            .order_by("-start_date", "-pk")
+            .first()
+        )
 
-        if AnnualProgressReport.objects.filter(student=profile, session=session).exists():
-            return Response({"detail": "APR already exists for this session."}, status=400)
+        if current_session is None:
+            return Response(
+                {"detail": "No active academic session."},
+                status=400,
+            )
 
-        data = request.data.copy()
+        # The student may select the current session or the
+        # immediately preceding academic session.
+        previous_session = (
+            AcademicSession.objects
+            .filter(start_date__lt=current_session.start_date)
+            .order_by("-start_date", "-pk")
+            .first()
+        )
+
+        requested_session_id = request.data.get("session")
+
+        if requested_session_id is None:
+            # Backward compatibility with clients that do not
+            # yet send a session ID.
+            session = current_session
+        else:
+            try:
+                if isinstance(requested_session_id, (bool, float)):
+                    raise ValueError
+
+                requested_session_id = int(requested_session_id)
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "Choose a valid academic session."},
+                    status=400,
+                )
+
+            allowed_session_ids = {current_session.pk}
+
+            if previous_session is not None:
+                allowed_session_ids.add(previous_session.pk)
+
+            if requested_session_id not in allowed_session_ids:
+                return Response(
+                    {
+                        "detail": (
+                            "Choose the current academic session "
+                            "or the immediately preceding session."
+                        )
+                    },
+                    status=400,
+                )
+
+            session = AcademicSession.objects.get(pk=requested_session_id)
+        # Calculate the student's actual year of study
+        # for the selected academic session.
+        expected_year = (
+            session.start_date.year - profile.admission_year + 1
+        )
+
+        if expected_year < 1:
+            return Response(
+                {
+                    "detail": (
+                        "The selected session is before the student's "
+                        "admission year."
+                    )
+                },
+                status=400,
+            )
+
+        submitted_year = request.data.get("year_of_study")
+
+        if submitted_year is not None:
+            try:
+                if isinstance(submitted_year, (bool, float)):
+                    raise ValueError
+
+                submitted_year = int(submitted_year)
+            except (TypeError, ValueError):
+                return Response(
+                    {"detail": "Enter a valid year of study."},
+                    status=400,
+                )
+
+            if submitted_year != expected_year:
+                return Response(
+                    {
+                        "detail": (
+                            "Year of study does not match the selected "
+                            "academic session."
+                        )
+                    },
+                    status=400,
+                )
+        if AnnualProgressReport.objects.filter(
+            student=profile,
+            session=session,
+        ).exists():
+            return Response(
+                {"detail": "APR already exists for this session."},
+                status=400,
+            )
+
         apr = AnnualProgressReport.objects.create(
             student=profile,
             session=session,
-            year_of_study=data.get("year_of_study", 1),
-            research_progress=data.get("research_progress", ""),
-            training_activities=data.get("training_activities", ""),
-            publications=data.get("publications", ""),
-            issues_concerns=data.get("issues_concerns", ""),
-            next_year_plan=data.get("next_year_plan", ""),
+            year_of_study=expected_year,
+            research_progress=request.data.get("research_progress", ""),
+            training_activities=request.data.get("training_activities", ""),
+            publications=request.data.get("publications", ""),
+            issues_concerns=request.data.get("issues_concerns", ""),
+            next_year_plan=request.data.get("next_year_plan", ""),
             status=AnnualProgressReport.Status.DRAFT,
         )
-        return Response(APRSerializer(apr).data, status=201)
 
+        return Response(APRSerializer(apr).data, status=201)
 
 class APRDetailView(APIView):
     def get(self, request, pk):
